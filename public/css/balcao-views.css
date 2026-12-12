@@ -1,0 +1,271 @@
+/* ==========================================================================
+   CTI PRO CRM - BALCAO, CHECK-IN TRI-MODAL, PRONTUARIO & MODO CIRURGICO
+   ========================================================================== */
+
+.chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-btn {
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.chip-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.chip-btn.is-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+.warranty-alert-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(180, 83, 9, 0.38);
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cart-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cart-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cart-line-meta { min-width: 0; flex: 1; }
+.cart-line-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.disclosure-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  padding: 10px 12px;
+}
+
+.disclosure-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  border: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.disclosure-body {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Prontuario em 2 Zonas */
+.dossier-grid {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dossier-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.dossier-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Cards da Bancada & Modo Foco Cirurgico */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.os-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+
+.os-card.is-selected {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.os-card.is-rework {
+  border-color: rgba(220, 38, 38, 0.55);
+}
+
+.os-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.surgical-hud-card {
+  padding: 22px;
+  border: 2px solid var(--accent-color);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.surgical-title { font-size: 22px; font-weight: 700; }
+
+/* Galeria de Fotos WebP & Comparador Antes/Depois */
+.photo-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.photo-thumb {
+  width: 78px;
+  height: 78px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  position: relative;
+  cursor: pointer;
+  background-color: var(--bg-muted);
+}
+
+.photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-thumb-tag {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #FFFFFF;
+}
+
+.lightbox-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lightbox-frame {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #0A0A0C;
+  text-align: center;
+}
+
+.lightbox-frame img {
+  max-width: 100%;
+  max-height: 62dvh;
+  object-fit: contain;
+  display: block;
+  margin-inline: auto;
+  transition: transform var(--duration-fast) ease;
+}
+
+/* Preview Termica */
+.receipt-preview {
+  background: #FFFFFF;
+  color: #121316;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.38;
+  margin-inline: auto;
+  overflow-x: auto;
+}
+
+.receipt-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+}
+
+.receipt-preview.width-80mm { width: 320px; }
+.receipt-preview.width-76mm { width: 296px; }
+.receipt-preview.width-58mm { width: 236px; font-size: 10.5px; }
+.receipt-preview.width-50x30mm { width: 220px; font-size: 10px; }
+.receipt-preview.width-A4 { width: min(100%, 680px); font-size: 12.5px; }
+
+.az-bar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.az-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.az-btn.is-active {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-contrast);
+}
+
+@media (max-width: 820px) {
+  .dossier-grid { grid-template-columns: 1fr; }
+  .dossier-sidebar { border-right: none; border-bottom: 1px solid var(--border-subtle); padding-right: 0; padding-bottom: 12px; }
+  .lightbox-compare { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,176 @@
+'use strict';
+
+const express = require('express');
+const { requireGestao } = require('../middleware/security-middleware');
+const {
+  getBiDashboard,
+  simulatePriceAdjustment,
+  compareMultiPeriods,
+  updateBiGoals
+} = require('../services/bi-analytics-service');
+const { computePredictiveForecast } = require('../services/bi-forecast-service');
+const {
+  importLegacySpreadsheet,
+  listImportedLegacyPeriods,
+  deactivateLegacyPeriod
+} = require('../services/bi-importer-service');
+const {
+  generateBiPdfBuffer,
+  generateBiXlsxBuffer,
+  generateBiCsvString
+} = require('../services/bi-export-service');
+const {
+  getLocalAiConfig,
+  saveLocalAiConfig,
+  listLocalAiModels,
+  analyzeWithLocalAi
+} = require('../services/local-ai-service');
+
+function actorFromReq(req) {
+  return {
+    id: req.operator?.id || null,
+    nome: req.operator?.nome || 'SISTEMA',
+    ipOrigem: req.clientIp || '127.0.0.1'
+  };
+}
+
+function createBiRouter({ db, rootDir, syncHub }) {
+  const router = express.Router();
+
+  router.get('/bi/dashboard', requireGestao, (req, res, next) => {
+    try {
+      res.json(getBiDashboard(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/forecast', requireGestao, (req, res, next) => {
+    try {
+      res.json(computePredictiveForecast(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bi/compare', requireGestao, (req, res, next) => {
+    try {
+      res.json(compareMultiPeriods(db, req.body || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bi/simulate', requireGestao, (req, res, next) => {
+    try {
+      res.json(simulatePriceAdjustment(db, req.body || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/bi/goals', requireGestao, (req, res, next) => {
+    try {
+      const goals = updateBiGoals(db, req.body || {}, actorFromReq(req));
+      syncHub?.broadcast('bi:updated', { action: 'goals' });
+      res.json({ ok: true, goals });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/legacy', requireGestao, (_req, res) => {
+    res.json(listImportedLegacyPeriods(db, rootDir));
+  });
+
+  router.post('/bi/import', requireGestao, (req, res, next) => {
+    try {
+      const result = importLegacySpreadsheet(db, { ...(req.body || {}), rootDir }, actorFromReq(req));
+      if (!result.dry_run) {
+        syncHub?.broadcast('bi:updated', { action: 'legacy_imported', count: result.periodos_importados });
+        syncHub?.broadcast('clients:updated', { action: 'historico_synced' });
+      }
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/bi/legacy/:id', requireGestao, (req, res, next) => {
+    try {
+      const resDel = deactivateLegacyPeriod(db, req.params.id, actorFromReq(req));
+      syncHub?.broadcast('bi:updated', { action: 'legacy_removed', id: resDel.id });
+      res.json(resDel);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/export/pdf', requireGestao, (req, res, next) => {
+    try {
+      const buf = generateBiPdfBuffer(db, req.query || {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="cti-pro-bi.pdf"');
+      res.send(buf);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/export/xlsx', requireGestao, (req, res, next) => {
+    try {
+      const buf = generateBiXlsxBuffer(db, req.query || {});
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="cti-pro-bi.xlsx"');
+      res.send(buf);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/export/csv', requireGestao, (req, res, next) => {
+    try {
+      const csv = generateBiCsvString(db, req.query || {});
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="cti-pro-bi.csv"');
+      res.send(csv);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/ai-local/config', requireGestao, (_req, res) => {
+    res.json({ config: getLocalAiConfig(db) });
+  });
+
+  router.put('/ai-local/config', requireGestao, (req, res, next) => {
+    try {
+      const config = saveLocalAiConfig(db, req.body || {}, actorFromReq(req));
+      res.json({ ok: true, config });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/ai-local/models', requireGestao, async (req, res, next) => {
+    try {
+      res.json(await listLocalAiModels(db, req.body || null));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/ai-local/analyze', requireGestao, async (req, res, next) => {
+    try {
+      res.json(await analyzeWithLocalAi(db, req.body || {}, actorFromReq(req)));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  return router;
+}
+
+module.exports = {
+  createBiRouter
+};

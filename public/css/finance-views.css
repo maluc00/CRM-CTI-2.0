@@ -1,0 +1,252 @@
+/* ==========================================================================
+   CTI PRO CRM - CAIXA 3 COLUNAS, PDV POPUP, FECHAMENTO CEGO & FINANCEIRO
+   ========================================================================== */
+
+.money-path-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.money-col {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.money-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.money-col-total {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.money-col-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.money-col-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+/* PDV Popup Rapido */
+.pdv-closed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  background-color: var(--status-warn-soft);
+}
+
+.pdv-split-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.pdv-pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52dvh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.pdv-pending-card {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+
+.pdv-pending-card:hover {
+  border-color: var(--border-strong);
+}
+
+.pdv-pending-card.is-selected {
+  border-color: var(--accent-color);
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.pay-method-pills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pay-pill-btn {
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: all var(--duration-fast) ease;
+}
+
+.pay-pill-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.pay-pill-btn.is-active {
+  background-color: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-contrast);
+}
+
+.pdv-pix-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+}
+
+.pdv-pix-qr {
+  width: 118px;
+  height: 118px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: #FFFFFF;
+  padding: 4px;
+  display: grid;
+  place-items: center;
+}
+
+.pdv-pix-qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pdv-troco-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+  font-weight: 700;
+}
+
+.pdv-total-summary {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Fechamento Cego: Cedulas e Moedas */
+.denom-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.denom-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.denom-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.denom-input {
+  width: 68px;
+  min-height: 32px;
+  padding: 4px 6px;
+  text-align: center;
+}
+
+/* Semaforo Liquidez 15d */
+.semaphore-banner {
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.semaphore-banner.is-confortavel {
+  background-color: var(--status-ok-soft);
+  border-color: rgba(21, 128, 61, 0.35);
+}
+
+.semaphore-banner.is-aperto {
+  background-color: var(--status-warn-soft);
+  border-color: rgba(180, 83, 9, 0.38);
+}
+
+.semaphore-banner.is-risco {
+  background-color: var(--status-danger-soft);
+  border-color: rgba(220, 38, 38, 0.42);
+}
+
+@media (max-width: 960px) {
+  .money-path-grid { grid-template-columns: 1fr; }
+  .pdv-split-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .pay-method-pills { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .denom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pdv-pix-card { flex-direction: column; align-items: stretch; text-align: center; }
+  .pdv-pix-qr { margin-inline: auto; }
+}

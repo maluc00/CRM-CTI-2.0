@@ -1,0 +1,29 @@
+{
+  "name": "cti-pro-crm",
+  "version": "1.0.0",
+  "description": "CTI Pro CRM - Gestao Local-First para Oficina Optica (com modulo opcional de cutelaria)",
+  "main": "server.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/maluc00/CRM-CTI-2.0.git"
+  },
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch-path=server.js --watch-path=src server.js",
+    "test": "node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests/phase4.test.js tests/phase5.test.js tests/phase6.test.js",
+    "audit": "node tests/audit-lines.js",
+    "release:zip": "node scripts/build-release-zip.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^11.8.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

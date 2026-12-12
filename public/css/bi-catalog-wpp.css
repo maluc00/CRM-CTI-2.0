@@ -1,0 +1,215 @@
+/* ==========================================================================
+   CTI PRO CRM - CATALOGO/BOM/KARDEX, SUPER BI, WHATSAPP & NPS PROTETIVO
+   ========================================================================== */
+
+.bi-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bi-chart-box {
+  width: 100%;
+  overflow-x: auto;
+  padding-top: 6px;
+}
+
+.bi-chart-svg {
+  width: 100%;
+  min-width: 360px;
+  height: auto;
+  display: block;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.heatmap-cell {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.heatmap-cell.is-peak {
+  border-color: var(--accent-color);
+  background-color: var(--accent-soft);
+}
+
+.heatmap-bar-track {
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-muted);
+  overflow: hidden;
+}
+
+.heatmap-bar-fill {
+  height: 100%;
+  background-color: var(--accent-color);
+  border-radius: var(--radius-pill);
+}
+
+.abc-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nps-detractor-banner {
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(220, 38, 38, 0.45);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-dropzone {
+  padding: 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-reply-box {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-ring);
+  background-color: var(--accent-soft);
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 13.5px;
+}
+
+/* Modulo WhatsApp Unificado - Cadencia, Campanhas, Tags & Simulador */
+.wpp-cadence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wpp-cadence-pill.is-safe { border-color: rgba(21, 128, 61, 0.35); color: var(--status-ok); background-color: var(--status-ok-soft); }
+.wpp-cadence-pill.is-warn { border-color: rgba(180, 83, 9, 0.35); color: var(--status-warn); background-color: var(--status-warn-soft); }
+.wpp-cadence-pill.is-danger { border-color: rgba(220, 38, 38, 0.45); color: var(--status-danger); background-color: var(--status-danger-soft); }
+
+.wpp-campaign-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 12px;
+}
+
+.wpp-campaign-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wpp-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(290px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.wpp-tags-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.wpp-tag-chip {
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.wpp-tag-chip:hover {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+  background-color: var(--accent-soft);
+}
+
+.wpp-phone-frame {
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.wpp-phone-header {
+  padding: 12px 14px;
+  background-color: var(--accent-color);
+  color: var(--accent-contrast);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wpp-phone-body {
+  padding: 16px 14px;
+  background-color: var(--bg-muted);
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.wpp-chat-bubble {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 10px 12px;
+  border-radius: 0 12px 12px 12px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  font-size: 13px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+}
+
+.wpp-bubble-meta {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 960px) {
+  .wpp-studio-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .abc-summary-grid { grid-template-columns: 1fr; }
+}

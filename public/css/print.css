@@ -1,0 +1,50 @@
+/* ==========================================================================
+   CTI PRO CRM - IMPRESSAO TERMICA ADAPTATIVA & A4
+   Bobinas 80mm / 76mm / 58mm | Etiqueta 50x30mm | Folha A4
+   ========================================================================== */
+
+#print-sheet-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 2mm;
+  }
+
+  body > *:not(#print-sheet-root) {
+    display: none !important;
+  }
+
+  #print-sheet-root {
+    display: block !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    font-family: ui-monospace, Consolas, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.32 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #print-sheet-root.paper-80mm { width: 76mm; }
+  #print-sheet-root.paper-76mm { width: 72mm; }
+  #print-sheet-root.paper-58mm { width: 54mm; font-size: 10px !important; }
+  #print-sheet-root.paper-50x30mm { width: 48mm; height: 28mm; font-size: 9px !important; overflow: hidden; }
+  #print-sheet-root.paper-A4 { width: 190mm; font-size: 12px !important; padding: 8mm !important; }
+
+  #print-sheet-root pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: inherit;
+  }
+
+  #print-sheet-root .print-qr-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+  }
+}
