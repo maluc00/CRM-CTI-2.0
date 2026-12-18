@@ -141,9 +141,27 @@ async function stageRemoteUpdate(db, dataDir, checkSummary, opts = {}) {
   }
 }
 
+function setStagedApplyOnNextBoot(db, dataDir, enabled) {
+  const existing = getStagedUpdate(db, dataDir);
+  if (!existing) {
+    const err = new Error('Nenhuma atualizacao baixada em segundo plano para agendar.');
+    err.code = 'STAGING_AUSENTE';
+    err.statusCode = 404;
+    throw err;
+  }
+  const next = {
+    ...existing,
+    apply_on_next_boot: Boolean(enabled),
+    scheduled_at: enabled ? new Date().toISOString() : null
+  };
+  setConfigJson(db, CONFIG_KEY_STAGED, next, 'Pacote de atualizacao baixado em segundo plano');
+  return next;
+}
+
 module.exports = {
   getStagedUpdate,
   readStagedZipBuffer,
   clearStagedUpdate,
-  stageRemoteUpdate
+  stageRemoteUpdate,
+  setStagedApplyOnNextBoot
 };

@@ -18,7 +18,8 @@ const {
   getStagedUpdate,
   readStagedZipBuffer,
   clearStagedUpdate,
-  stageRemoteUpdate
+  stageRemoteUpdate,
+  setStagedApplyOnNextBoot
 } = require('./updater-staging-service');
 
 const CONFIG_KEY_UPDATER = 'updater_config_json';
@@ -148,7 +149,8 @@ function parseRemoteReleasePayload(json) {
   if (json.tag_name) {
     const rawVersion = String(json.tag_name || '').trim().replace(/^v/i, '');
     const assets = Array.isArray(json.assets) ? json.assets : [];
-    const zipAsset = assets.find((a) => /\.zip$/i.test(String(a.name || '')));
+    const zipAsset = assets.find((a) => /\.zip$/i.test(String(a.name || '')) && !/-instalador\.zip$/i.test(String(a.name || '')))
+      || assets.find((a) => /\.zip$/i.test(String(a.name || '')));
     const notes = String(json.body || '').trim();
     const shaMatch = notes.match(/sha256\s*:\s*([a-f0-9]{64})/i);
     return {
@@ -427,6 +429,21 @@ async function applySystemUpdate(db, dataDir, rootDir, opts = {}, actor = null) 
   };
 }
 
+async function applyScheduledUpdateOnBootIfDue(db, dataDir, rootDir) {
+  const staged = getStagedUpdate(db, dataDir);
+  if (!staged || !staged.ready || !staged.apply_on_next_boot) {
+    return { applied: false };
+  }
+  const result = await applySystemUpdate(
+    db,
+    dataDir,
+    rootDir,
+    { use_staged: true, target_version: staged.version },
+    { id: null, nome: 'SISTEMA (AGENDADO)', ipOrigem: '127.0.0.1' }
+  );
+  return { applied: true, result };
+}
+
 function getUpdaterStatus(db, rootDir, dataDir = null) {
   return {
     current_version: readAppVersion(rootDir),
@@ -445,6 +462,8 @@ module.exports = {
   updateUpdaterConfig,
   checkSystemUpdate,
   applySystemUpdate,
+  applyScheduledUpdateOnBootIfDue,
   getUpdaterStatus,
-  stageRemoteUpdate
+  stageRemoteUpdate,
+  setStagedApplyOnNextBoot
 };

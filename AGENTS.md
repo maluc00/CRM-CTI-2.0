@@ -87,3 +87,10 @@ Nenhuma fase ou entrega e considerada pronta sem comprovar:
 2. Auditoria modular (`npm run audit`) aprovada: 100% dos arquivos autorais `<= 600` linhas (isentando `public/vendor/`) e zero emojis em todo o repositorio.
 3. `PRAGMA integrity_check` OK e ausencia de rotas mortas ou botoes sem acao.
 4. Verificacao visual e de layout em navegador nos viewports alvo (`1440x900`, `1024x768` e `390x844`), confirmando `0` erros no console e `0` overflow horizontal.
+
+---
+
+## Regra 9: Politica de Releases & Atualizacao Controlada pelo Usuario
+
+1. **Nova versao e publicacao automatica:** toda nova release deve atualizar `"version"` no `package.json` (semver), passar em `npm run audit` e `npm test`, registrar no `DEVLOG.md` e subir uma tag `vX.Y.Z` no GitHub para o workflow `.github/workflows/release.yml` publicar automaticamente a GitHub Release com `sha256:` na descricao + pacote de atualizacao (`cti-pro-crm-vX.Y.Z.zip`) + instalador limpo (`cti-pro-crm-vX.Y.Z-instalador.zip`).
+2. **Controle do usuario (nunca forcar reinicio em atendimento):** o Auto-Updater consulta o GitHub e baixa a nova release em segundo plano com validacao de `sha256` e protecao estrita da pasta `data/`. A instalacao nunca interrompe o expediente: o gestor sempre escolhe se quer **Instalar Agora**, **Instalar na Proxima Abertura** ou **Decidir Depois**.

@@ -85,12 +85,12 @@
             <div class="card card-pad" style="margin-top:14px; border-color: var(--accent-color);">
               <div class="list-card-top">
                 <strong>Atualização v${escapeHtml(staged.version)} pronta para instalar</strong>
-                <span class="badge badge-accent">Baixada em 2º plano</span>
+                <span class="badge ${staged.apply_on_next_boot ? 'badge-ok' : 'badge-accent'}">${staged.apply_on_next_boot ? 'Agendada p/ próxima abertura' : 'Baixada em 2º plano'}</span>
               </div>
-              <p class="form-hint" style="margin-top:6px;">${escapeHtml(staged.notes || 'Pacote validado por SHA-256. Recomendamos fazer o Backup Completo antes de aplicar.')}</p>
+              <p class="form-hint" style="margin-top:6px;">${escapeHtml(staged.notes || 'Pacote validado por SHA-256. Escolha instalar agora, agendar para a próxima abertura ou decidir depois.')}</p>
               <div class="module-actions" style="margin-top:10px;">
                 <button type="button" class="btn btn-accent" id="btn-updater-open-wizard">
-                  <span class="icon">${icon('download')}</span><span>Revisar Backup e Atualizar Agora</span>
+                  <span class="icon">${icon('download')}</span><span>Escolher Quando e Como Atualizar</span>
                 </button>
               </div>
             </div>
@@ -161,6 +161,7 @@
     const targetVer = staged?.version || lastCheck?.latest_version || '';
     let backupDoneInfo = null;
     let appliedDone = false;
+    let scheduledBoot = Boolean(staged && staged.apply_on_next_boot);
 
     const lastDaysText = weeklyReminder?.last_complete_at
       ? `Último backup completo: há ${weeklyReminder.days_since_last} dia(s)`
@@ -169,9 +170,9 @@
     ModalManager.open({
       size: 'md',
       title: `Assistente de Atualização v${targetVer}`,
-      subtitle: 'Você decide o momento de atualizar. Recomendamos fortemente o backup completo antes.',
+      subtitle: 'Você escolhe se quer instalar agora, agendar para a próxima abertura ou decidir depois.',
       bodyHtml: `<div id="upd-wizard-mount"></div>`,
-      footerHtml: `<button type="button" class="btn" data-wiz-close>Fechar</button>`,
+      footerHtml: `<button type="button" class="btn" data-wiz-close>Decidir Depois</button>`,
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#upd-wizard-mount');
 
@@ -194,14 +195,15 @@
               <div class="card card-pad">
                 <div class="list-card-top">
                   <strong>Passo 2: Aplicar Atualização v${escapeHtml(targetVer)}</strong>
-                  <span class="badge badge-accent">${staged && staged.ready ? 'Já baixado' : 'Download online'}</span>
+                  <span class="badge ${scheduledBoot ? 'badge-ok' : 'badge-accent'}">${scheduledBoot ? 'Agendada p/ próxima abertura' : (staged && staged.ready ? 'Já baixado' : 'Download online')}</span>
                 </div>
                 <p class="form-hint" style="margin-top:6px;">
                   ${escapeHtml((staged?.notes || lastCheck?.notes || 'A pasta data/ permanece isolada e um backup pre-update automático também será criado.'))}
                 </p>
                 <div class="module-actions" style="margin-top:10px;">
                   ${!appliedDone ? `
-                    <button type="button" class="btn btn-accent" id="wiz-btn-apply">2. Instalar Atualização Agora</button>
+                    <button type="button" class="btn btn-accent" id="wiz-btn-apply">2. Instalar Agora</button>
+                    <button type="button" class="btn" id="wiz-btn-schedule">${scheduledBoot ? 'Cancelar Agendamento' : 'Instalar na Próxima Abertura'}</button>
                   ` : `
                     <button type="button" class="btn btn-accent" id="wiz-btn-restart">Reiniciar Servidor Agora</button>
                   `}
@@ -246,6 +248,26 @@
               btn.disabled = false;
             }
           });
+
+          const schBtn = mount.querySelector('#wiz-btn-schedule');
+          schBtn?.addEventListener('click', () => withBtnLock(schBtn, async () => {
+            try {
+              const nextFlag = !scheduledBoot;
+              const res = await global.CTI_API.post('/api/updater/schedule', { apply_on_next_boot: nextFlag });
+              scheduledBoot = Boolean(res?.staged?.apply_on_next_boot);
+              if (staged) staged.apply_on_next_boot = scheduledBoot;
+              Toast.show(
+                scheduledBoot
+                  ? `Atualização v${targetVer} agendada para a próxima abertura do sistema.`
+                  : 'Agendamento de atualização cancelado.',
+                scheduledBoot ? 'ok' : 'info'
+              );
+              render();
+              if (onCompleted) onCompleted(res);
+            } catch (err) {
+              Toast.show(err.message, 'danger');
+            }
+          }));
 
           const rstBtn = mount.querySelector('#wiz-btn-restart');
           rstBtn?.addEventListener('click', () => withBtnLock(rstBtn, async () => {

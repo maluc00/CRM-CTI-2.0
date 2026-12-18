@@ -11,7 +11,7 @@ const { createAuthService } = require('./src/services/auth-service');
 const { logDiagnostic } = require('./src/services/diagnostic-service');
 const { runScheduledAutoBackupIfDue } = require('./src/services/backup-vault-service');
 const { uploadBackupToCloud } = require('./src/services/cloud-upload-service');
-const { getUpdaterConfig, checkSystemUpdate } = require('./src/services/updater-service');
+const { getUpdaterConfig, checkSystemUpdate, applyScheduledUpdateOnBootIfDue } = require('./src/services/updater-service');
 const lanService = require('./src/services/lan-service');
 const { securityHeadersMiddleware, gzipCompressionMiddleware } = require('./src/utils/http-security');
 const {
@@ -269,6 +269,23 @@ function createAppServer(options = {}) {
   }
 
   async function start(port, host) {
+    if (bgEnabled && options.autoApplyScheduledUpdate !== false) {
+      try {
+        const bootUpdate = await applyScheduledUpdateOnBootIfDue(db, dataDir, options.rootDir || __dirname);
+        if (bootUpdate && bootUpdate.applied) {
+          console.log(`[CTI Pro] Atualizacao agendada v${bootUpdate.result?.version || ''} aplicada na abertura. Reiniciando (codigo 75)...`);
+          clearInterval(walTimer);
+          if (autoBackupTimer) clearInterval(autoBackupTimer);
+          if (updaterStartupTimer) clearTimeout(updaterStartupTimer);
+          if (updaterIntervalTimer) clearInterval(updaterIntervalTimer);
+          try { db.close(); } catch (_err) {}
+          process.exit(75);
+        }
+      } catch (err) {
+        console.error('[CTI Pro] Falha ao aplicar atualizacao agendada no boot:', err.message);
+      }
+    }
+
     const lanCfg = lanService.getLanConfig(db);
     const targetPort = port !== undefined ? Number(port) : Number(options.port || process.env.PORT || lanCfg.serverPort || 3000);
     const targetHost = host || (lanCfg.lanEnabled ? '0.0.0.0' : '127.0.0.1');

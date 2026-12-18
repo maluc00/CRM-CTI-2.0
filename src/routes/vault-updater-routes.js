@@ -23,7 +23,8 @@ const {
   updateUpdaterConfig,
   checkSystemUpdate,
   applySystemUpdate,
-  stageRemoteUpdate
+  stageRemoteUpdate,
+  setStagedApplyOnNextBoot
 } = require('../services/updater-service');
 
 function actorFromReq(req) {
@@ -180,6 +181,21 @@ function createVaultUpdaterRouter({ db, dataDir, rootDir, syncHub, onRequestRest
       const status = getUpdaterStatus(db, rootDir, dataDir);
       const staged = await stageRemoteUpdate(db, dataDir, status.last_check);
       res.json({ ok: Boolean(staged && staged.ready), staged });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/updater/schedule', requireGestao, async (req, res, next) => {
+    try {
+      const enabled = Boolean(req.body?.apply_on_next_boot);
+      let status = getUpdaterStatus(db, rootDir, dataDir);
+      if (enabled && (!status.staged || !status.staged.ready) && status.last_check?.update_available) {
+        await stageRemoteUpdate(db, dataDir, status.last_check);
+      }
+      const staged = setStagedApplyOnNextBoot(db, dataDir, enabled);
+      syncHub?.broadcast('updater:scheduled', { version: staged.version, apply_on_next_boot: staged.apply_on_next_boot });
+      res.json({ ok: true, staged });
     } catch (err) {
       next(err);
     }

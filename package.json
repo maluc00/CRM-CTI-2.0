@@ -1,6 +1,6 @@
 {
   "name": "cti-pro-crm",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "CTI Pro CRM - Gestao Local-First para Oficina Optica (com modulo opcional de cutelaria)",
   "main": "server.js",
   "repository": {

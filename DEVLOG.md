@@ -130,3 +130,9 @@ Regido pela **Regra 7** de `AGENTS.md` (rotacionar ao atingir 180 linhas; zero e
 - **Etapa 2 (Otimizacao UI Zero-Topbar / Sidebar-First):** Botoes contextuais **`+ Nova OS`** no Atendimento (`view-dashboard.js`) e Bancada (`view-balcao.js`), faixa discreta `.collapsed-route-bar` ao recolher a sidebar desktop (`app.js`, `shell.css`), barra unica compacta no Catalogo (`view-catalog.js`) e remocao segura de tokens/seletores legados de topbar/HUD (`design-tokens.css`, `shell.css`).
 - **Etapa 3 (Faxina de Codigos Legados):** Removidos handlers e estados mortos (`data-os-wait`, `data-os-approve`, `isOrcamento` em `modal-os-checkin.js`, IDs desktop antigos em `app-shell-helpers.js`), alinhados textos legados (`Em Producao` no Atendimento/Clientes, filtro `Orcamentos` no WhatsApp apenas quando houver saldo legado) e removidos seletores CSS orfaos (`.bi-filter-bar`, `.nps-detractor-banner`, `.disclosure-toggle`, `.show-mobile-only`, `.focus-banner`).
 - **Validacao:** `node --check`, `npm run audit` (`142` arquivos `<= 600` linhas, zero emojis), `npm test` (`14/14` suites aprovadas) e pacote `npm run release:zip` atualizado.
+
+---
+
+## Releases Automaticas & Atualizacao Controlada pelo Usuario (v1.1.1 - 2026-12-17)
+- **Agendamento na Proxima Abertura:** `updater-staging-service.js`, `updater-service.js`, `vault-updater-routes.js` (`POST /api/updater/schedule`), `server.js` (auto-aplicacao no boot com reinicio codigo `75` apenas quando agendado) e `view-gestao-updater.js` (escolha explicita entre **Instalar Agora**, **Instalar na Proxima Abertura** ou **Decidir Depois**, ignorando `*-instalador.zip` na selecao do asset).
+- **Pipeline GitHub Actions & Regra 9 (`AGENTS.md`):** criado `.github/workflows/release.yml` para publicar Releases automaticamente a cada tag `v*` com `sha256:`, pacote de update e instalador limpo; documentado como **Regra 9** no `AGENTS.md`.

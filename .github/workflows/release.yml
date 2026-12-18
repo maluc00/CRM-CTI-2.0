@@ -1,0 +1,45 @@
+name: Release CTI Pro CRM
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Instalar dependencias
+        run: npm ci || npm install
+
+      - name: Auditoria modular e zero emojis
+        run: npm run audit
+
+      - name: Suite completa de testes
+        run: npm test
+
+      - name: Gerar pacote de atualizacao e instalador limpo
+        run: |
+          npm run release:zip
+          npm run release:installer
+
+      - name: Publicar GitHub Release com SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER=$(node -e "const m=require('./releases/manifest.json'); console.log(m.version)")
+          SHA=$(node -e "const m=require('./releases/manifest.json'); console.log(m.sha256)")
+          NOTES=$(printf "Pacote oficial CTI Pro CRM v%s\n\nsha256: %s\n\n- Atualizacao em 2o plano via app: cti-pro-crm-v%s.zip\n- Instalacao limpa em PC novo: cti-pro-crm-v%s-instalador.zip" "$VER" "$SHA" "$VER" "$VER")
+          gh release create "$TAG" "releases/cti-pro-crm-v${VER}.zip" "releases/cti-pro-crm-v${VER}-instalador.zip" --title "CTI Pro CRM v${VER}" --notes "$NOTES" --verify-tag
