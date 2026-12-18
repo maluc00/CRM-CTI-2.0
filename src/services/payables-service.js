@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { normalizeIsoDate } = require('../utils/phone');
 const { logAudit } = require('./audit-service');
 const { ValidationError } = require('./settings-service');
 const { getOpenCashSession } = require('./cash-service');
@@ -55,9 +56,9 @@ function createPayable(db, payload = {}, actor = {}) {
   if (descricao.length < 2) throw new ValidationError('Informe a descricao da conta (min. 2 caracteres).');
   const valor = roundMoney(payload.valor || 0);
   if (valor <= 0) throw new ValidationError('Informe um valor maior que zero.');
-  const vencimento = String(payload.data_vencimento || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento)) {
-    throw new ValidationError('Informe a data de vencimento no formato YYYY-MM-DD.');
+  const vencimento = normalizeIsoDate(payload.data_vencimento, 'Data de vencimento');
+  if (!vencimento) {
+    throw new ValidationError('Data de vencimento inválida. Use DD/MM/AAAA ou AAAA-MM-DD.');
   }
   const categoria = String(payload.categoria || 'DESPESA_FIXA').trim().toUpperCase().slice(0, 40) || 'DESPESA_FIXA';
   const recorrente = payload.recorrente_mensal ? 1 : 0;
@@ -102,8 +103,10 @@ function updatePayable(db, id, payload = {}, actor = {}) {
   if (descricao.length < 2) throw new ValidationError('Descricao muito curta.');
   const valor = payload.valor !== undefined ? roundMoney(payload.valor) : roundMoney(row.valor);
   if (valor <= 0) throw new ValidationError('Valor deve ser maior que zero.');
-  const venc = payload.data_vencimento !== undefined ? String(payload.data_vencimento).trim() : row.data_vencimento;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(venc)) throw new ValidationError('Data de vencimento invalida.');
+  const venc = payload.data_vencimento !== undefined
+    ? normalizeIsoDate(payload.data_vencimento, 'Data de vencimento')
+    : row.data_vencimento;
+  if (!venc) throw new ValidationError('Data de vencimento inválida. Use DD/MM/AAAA ou AAAA-MM-DD.');
   const categoria = payload.categoria !== undefined ? String(payload.categoria).trim().toUpperCase() : row.categoria;
   const recorrente = payload.recorrente_mensal !== undefined ? (payload.recorrente_mensal ? 1 : 0) : row.recorrente_mensal;
   const obs = payload.observacao !== undefined ? String(payload.observacao).trim() : row.observacao;

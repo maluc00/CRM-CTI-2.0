@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { createAppServer } = require('../server');
 const { parseXlsxBuffer } = require('../src/utils/xlsx-lite');
 const { fnv1aHash, renderSpintax, isWithinBusinessHours } = require('../src/services/whatsapp-antiban-service');
+const { dispatchSmartMessage } = require('../src/services/whatsapp-crm-service');
 const { stripPii, analyzeWithLocalAi } = require('../src/services/local-ai-service');
 
 function createTempDataDir() {
@@ -272,6 +273,31 @@ test('Fase 5 - Catalogo BOM/CMP/Kardex, Importacao CTI2025 -> usuario historico,
   assert.equal(sentMov.status, 200);
   assert.ok(sentMov.json.wa_url.startsWith('https://wa.me/5511988887777?text='));
 
+  // 4b. Etapa 3: Comprovante PNG no gatilho COMPROVANTE_INICIO via API Evolution mockada
+  await gestor.req('PUT', '/api/whatsapp/config', {
+    api_enabled: true,
+    api_provider: 'EVOLUTION',
+    api_base_url: 'http://127.0.0.1:19999',
+    api_instance: 'cti'
+  });
+  let capturedMediaCall = null;
+  const mediaRes = await dispatchSmartMessage(server.db, {
+    os_id: osMov.json.order.id,
+    gatilho: 'COMPROVANTE_INICIO',
+    media_base64: 'data:image/png;base64,iVBORw0KGgo=',
+    media_filename: 'Comprovante-OS.png',
+    fetchImpl: async (url, opts) => {
+      capturedMediaCall = { url, body: JSON.parse(opts.body) };
+      return { ok: true, status: 200 };
+    }
+  }, { nome: 'Gestor' });
+  assert.equal(mediaRes.dispatched_via, 'API_EVOLUTION');
+  assert.equal(mediaRes.has_media, true);
+  assert.ok(capturedMediaCall?.url.endsWith('/message/sendMedia/cti'));
+  assert.equal(capturedMediaCall?.body.mediatype, 'image');
+  assert.equal(capturedMediaCall?.body.fileName, 'Comprovante-OS.png');
+  await gestor.req('PUT', '/api/whatsapp/config', { api_enabled: false });
+
   // NPS Protetivo
   await gestor.req('PUT', '/api/whatsapp/config', { google_review_url: 'https://g.page/r/oti-teste' });
   const npsProm = await gestor.req('POST', '/api/whatsapp/nps', { os_id: osMov.json.order.id, nota: 3, comentario: 'Excelente' });
@@ -305,6 +331,8 @@ test('Fase 5 - Catalogo BOM/CMP/Kardex, Importacao CTI2025 -> usuario historico,
   // 6. Ativos estaticos da Fase 5 e auditoria
   for (const asset of [
     '/css/bi-catalog-wpp.css',
+    '/js/utils/audio-synth.js',
+    '/js/utils/receipt-image.js',
     '/js/utils/bi-charts.js',
     '/js/views/view-catalog.js',
     '/js/views/view-bi.js',

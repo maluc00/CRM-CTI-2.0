@@ -11,6 +11,8 @@ const crypto = require('node:crypto');
 const { buildZipBuffer } = require('../src/utils/zip-lite');
 
 const ROOT_FILES = ['server.js', 'package.json', 'iniciar.bat', 'AGENTS.md', 'DESIGN.md'];
+const INSTALLER_ROOT_FILES = ['server.js', 'package.json', 'package-lock.json', 'iniciar.bat', 'README.md', 'AGENTS.md', 'DESIGN.md'];
+const INSTALLER_BOOTSTRAP_FILES = ['data/schema.sql', 'data/seed.sql'];
 const INCLUDE_DIRS = ['src', 'public', 'scripts'];
 
 function collectDirEntries(dirPath, rootDir, entries = []) {
@@ -67,13 +69,53 @@ function buildReleaseBundle(rootDir = path.resolve(__dirname, '..')) {
   return { version, zipPath, manifestPath, sha256, filesCount: entries.length, sizeBytes: zipBuf.length };
 }
 
+function buildInstallerBundle(rootDir = path.resolve(__dirname, '..')) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const version = String(pkg.version || '1.1.0').trim().replace(/^v/i, '');
+  const entries = [];
+
+  for (const file of INSTALLER_ROOT_FILES) {
+    const abs = path.join(rootDir, file);
+    if (fs.existsSync(abs)) {
+      entries.push({ name: file, data: fs.readFileSync(abs) });
+    }
+  }
+  for (const dir of INCLUDE_DIRS) {
+    collectDirEntries(path.join(rootDir, dir), rootDir, entries);
+  }
+  for (const file of INSTALLER_BOOTSTRAP_FILES) {
+    const abs = path.join(rootDir, file);
+    if (fs.existsSync(abs)) {
+      entries.push({ name: file, data: fs.readFileSync(abs) });
+    }
+  }
+
+  const zipBuf = buildZipBuffer(entries);
+  const sha256 = crypto.createHash('sha256').update(zipBuf).digest('hex');
+  const outDir = path.join(rootDir, 'releases');
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const zipName = `cti-pro-crm-v${version}-instalador.zip`;
+  const zipPath = path.join(outDir, zipName);
+  fs.writeFileSync(zipPath, zipBuf);
+
+  return { version, zipPath, sha256, filesCount: entries.length, sizeBytes: zipBuf.length };
+}
+
 if (require.main === module) {
-  const res = buildReleaseBundle();
-  console.log(`Release gerada: ${res.zipPath}`);
-  console.log(`Arquivos: ${res.filesCount} | Tamanho: ${res.sizeBytes} bytes | SHA-256: ${res.sha256}`);
-  console.log(`Manifesto: ${res.manifestPath}`);
+  if (process.argv.includes('--installer')) {
+    const res = buildInstallerBundle();
+    console.log(`Instalador limpo gerado: ${res.zipPath}`);
+    console.log(`Arquivos: ${res.filesCount} | Tamanho: ${res.sizeBytes} bytes | SHA-256: ${res.sha256}`);
+  } else {
+    const res = buildReleaseBundle();
+    console.log(`Release gerada: ${res.zipPath}`);
+    console.log(`Arquivos: ${res.filesCount} | Tamanho: ${res.sizeBytes} bytes | SHA-256: ${res.sha256}`);
+    console.log(`Manifesto: ${res.manifestPath}`);
+  }
 }
 
 module.exports = {
-  buildReleaseBundle
+  buildReleaseBundle,
+  buildInstallerBundle
 };

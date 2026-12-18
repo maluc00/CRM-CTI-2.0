@@ -5,7 +5,7 @@ const { logAudit } = require('./audit-service');
 const { ValidationError, getPublicSettings } = require('./settings-service');
 const { ensureWalkInClient, createClient, findClientByPhone } = require('./clients-service');
 const { learnAttribute, getDomainFilterForMode } = require('./catalog-lookup-service');
-const { deductOrderBomAndProducts, reverseOrderBomAndProducts, recordOrderPayments } = require('./os-bom-service');
+const { deductOrderBomAndProducts, reverseOrderBomAndProducts, recordOrderPayments, refreshClientTotals } = require('./os-bom-service');
 
 function parseJsonSafe(raw, fallback) {
   try { return raw ? JSON.parse(raw) : fallback; } catch (_err) { return fallback; }
@@ -113,7 +113,7 @@ function buildLineSnapshots(db, rawItems, fallbackDomain, applyProgressive = fal
 
     const finalUnit = applyProgressive
       ? computeProgressiveUnitPrice(baseUnit, qty, tipo, dominio)
-      : roundMoney(baseUnit);
+      : Math.max(0, roundMoney(baseUnit));
     const total = roundMoney(finalUnit * qty);
     const custoSnap = computeServiceUnitBomCost(db, itemId, tipo, comboId);
 
@@ -135,7 +135,7 @@ function buildLineSnapshots(db, rawItems, fallbackDomain, applyProgressive = fal
 
 function computeTotals(lines, payload = {}) {
   const subtotal = roundMoney(lines.reduce((acc, l) => acc + l.valor_total, 0));
-  const taxaEntrega = payload.coleta_entrega ? roundMoney(payload.taxa_entrega || 0) : 0;
+  const taxaEntrega = payload.coleta_entrega ? Math.max(0, roundMoney(payload.taxa_entrega || 0)) : 0;
   const ehCortesia = payload.eh_cortesia ? 1 : 0;
   const descTipo = payload.desconto_tipo === 'PERCENTUAL' ? 'PERCENTUAL' : 'VALOR';
   const descInput = roundMoney(payload.desconto_valor || 0);
@@ -182,12 +182,18 @@ function getOrderById(db, idOrCode) {
   };
 }
 
-function listOrders(db, filters = {}) {
+const SORT_MAP = {
+  antigas: 'o.criado_em ASC, o.id ASC',
+  maior_valor: 'o.valor_total DESC, o.id DESC',
+  menor_valor: 'o.valor_total ASC, o.id DESC',
+  cliente_az: 'LOWER(c.nome) ASC, o.id DESC',
+  status: 'o.status ASC, o.id DESC'
+};
+
+function buildOrdersQuery(db, filters = {}) {
   const { operation_mode, regra_72h_ativa } = getPublicSettings(db);
   const allowedDomains = getDomainFilterForMode(operation_mode).filter((d) => d !== 'AMBOS');
   const scope = String(filters.scope || 'ativa').toLowerCase();
-  const limit = Math.max(1, Math.min(150, Number(filters.limit || 60)));
-
   const clauses = ['o.ativo = 1'];
   const params = [];
 
@@ -199,23 +205,27 @@ function listOrders(db, filters = {}) {
     params.push(allowedDomains[0]);
   }
 
-  if (scope === 'orcamentos') {
-    clauses.push("o.eh_orcamento = 1 AND o.status != 'CANCELADA'");
-  } else if (scope === 'aguardando') {
-    clauses.push("o.status = 'AGUARDANDO_PECA'");
-  } else if (scope === 'historico') {
-    clauses.push("o.status IN ('ENTREGUE', 'CANCELADA')");
-  } else if (scope === 'ativa') {
-    if (regra_72h_ativa) {
-      clauses.push("(o.eh_orcamento = 0 AND (o.status IN ('FILA', 'BANCADA', 'PRONTO') OR (o.status = 'ENTREGUE' AND julianday('now', 'localtime') - julianday(COALESCE(o.entregue_em, o.criado_em)) <= 3)))");
-    } else {
-      clauses.push("o.eh_orcamento = 0 AND o.status IN ('FILA', 'BANCADA', 'PRONTO')");
-    }
+  if (scope === 'orcamentos') clauses.push("o.eh_orcamento = 1 AND o.status != 'CANCELADA'");
+  else if (scope === 'aguardando') clauses.push("o.status = 'AGUARDANDO_PECA'");
+  else if (scope === 'historico') clauses.push("o.status IN ('ENTREGUE', 'CANCELADA')");
+  else if (scope === 'ativa') {
+    clauses.push(regra_72h_ativa
+      ? "(o.eh_orcamento = 0 AND (o.status IN ('FILA', 'BANCADA', 'PRONTO') OR (o.status = 'ENTREGUE' AND julianday('now', 'localtime') - julianday(COALESCE(o.entregue_em, o.criado_em)) <= 3)))"
+      : "o.eh_orcamento = 0 AND o.status IN ('FILA', 'BANCADA', 'PRONTO')");
   }
 
   if (filters.status) {
     clauses.push('o.status = ?');
     params.push(String(filters.status).toUpperCase());
+  }
+  const dateCol = scope === 'historico' ? 'date(COALESCE(o.entregue_em, o.criado_em))' : 'date(o.criado_em)';
+  if (filters.date_from && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.date_from).trim())) {
+    clauses.push(`${dateCol} >= ?`);
+    params.push(String(filters.date_from).trim());
+  }
+  if (filters.date_to && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.date_to).trim())) {
+    clauses.push(`${dateCol} <= ?`);
+    params.push(String(filters.date_to).trim());
   }
 
   const search = String(filters.search || '').trim();
@@ -225,25 +235,43 @@ function listOrders(db, filters = {}) {
     params.push(like, like, `%${search.replace(/\D/g, '') || search}%`, like);
   }
 
-  params.push(limit);
+  const orderBy = SORT_MAP[filters.sort] || (scope === 'historico' ? 'COALESCE(o.entregue_em, o.criado_em) DESC, o.id DESC' : 'o.eh_garantia DESC, o.id DESC');
+  return { whereSql: clauses.join(' AND '), params, orderBy };
+}
+
+function listOrdersPaginated(db, filters = {}) {
+  const { whereSql, params, orderBy } = buildOrdersQuery(db, filters);
+  const pageSize = Math.max(1, Math.min(150, Number(filters.pageSize || filters.limit || 60)));
+  const reqPage = Math.max(1, Number(filters.page || 1));
+
+  const total = Number(db.prepare(`SELECT COUNT(*) AS cnt FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id WHERE ${whereSql}`).get(...params)?.cnt || 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(reqPage, totalPages);
+  const offset = (page - 1) * pageSize;
+
   const rows = db.prepare(
     `SELECT o.*, c.nome AS cliente_nome, c.telefone_e164 AS cliente_telefone,
             (SELECT COUNT(*) FROM os_fotos f WHERE f.os_id = o.id AND f.ativo = 1) AS total_fotos
      FROM ordens_servico o
      JOIN clientes c ON c.id = o.cliente_id
-     WHERE ${clauses.join(' AND ')}
-     ORDER BY o.eh_garantia DESC, o.id DESC
-     LIMIT ?`
-  ).all(...params);
+     WHERE ${whereSql}
+     ORDER BY ${orderBy}
+     LIMIT ? OFFSET ?`
+  ).all(...params, pageSize, offset);
 
   const itemsStmt = db.prepare('SELECT id, descricao, tipo, quantidade, valor_total, identificacao_peca FROM os_itens WHERE os_id = ? AND ativo = 1');
-  return rows.map((r) => ({
+  const orders = rows.map((r) => ({
     ...r,
     estagio_operacional: r.eh_orcamento === 1 ? 'ORCAMENTO' : r.status,
     locais_avaria: parseJsonSafe(r.locais_avaria_json, []),
     estado_lentes: parseJsonSafe(r.estado_lentes_json, []),
     itens: itemsStmt.all(r.id)
   }));
+  return { orders, total, page, pageSize, totalPages };
+}
+
+function listOrders(db, filters = {}) {
+  return listOrdersPaginated(db, filters).orders;
 }
 
 function createOrder(db, payload = {}, actor = {}) {
@@ -272,9 +300,27 @@ function createOrder(db, payload = {}, actor = {}) {
     for (const loc of locais) learnAttribute(db, { categoria: 'LOCAL_AVARIA', dominio, valor: loc });
     for (const est of estadoLentes) learnAttribute(db, { categoria: 'ESTADO_LENTE', dominio: 'OPTICA', valor: est });
 
-    const payments = ehOrcamento ? [] : (Array.isArray(payload.pagamentos) ? payload.pagamentos : []);
-    const paidRaw = roundMoney(payments.reduce((acc, p) => acc + roundMoney(p.valor || 0), 0));
-    const valorPago = totals.ehCortesia === 1 ? 0 : Math.min(totals.valorTotal, paidRaw);
+    let rawPayments = [];
+    if (ehOrcamento === 0 && totals.ehCortesia === 0) {
+      if (Array.isArray(payload.pagamentos) && payload.pagamentos.length > 0) {
+        rawPayments = payload.pagamentos;
+      } else if (payload.quitar_total_meio) {
+        rawPayments = [{ meio_pagamento: payload.quitar_total_meio, valor: totals.valorTotal }];
+      }
+    }
+
+    let remaining = totals.ehCortesia === 1 ? 0 : totals.valorTotal;
+    const appliedPayments = [];
+    for (const p of rawPayments) {
+      if (remaining <= 0) break;
+      const rawVal = Math.max(0, roundMoney(p.valor || 0));
+      const applied = Math.min(remaining, rawVal);
+      if (applied > 0) {
+        appliedPayments.push({ ...p, valor: applied });
+        remaining = roundMoney(remaining - applied);
+      }
+    }
+    const valorPago = roundMoney(appliedPayments.reduce((acc, p) => acc + p.valor, 0));
     const saldoDevedor = totals.ehCortesia === 1 ? 0 : roundMoney(Math.max(0, totals.valorTotal - valorPago));
 
     const enviarBancada = Boolean(payload.enviar_direto_bancada) && ehOrcamento === 0;
@@ -333,9 +379,9 @@ function createOrder(db, payload = {}, actor = {}) {
       if (l.item_id) bumpFreq.run(l.item_id);
     }
 
-    if (valorPago > 0 && totals.ehCortesia === 0) {
+    if (valorPago > 0 && appliedPayments.length > 0 && totals.ehCortesia === 0) {
       recordOrderPayments(db, {
-        osId: newOsId, codigoOs, dominio, payments,
+        osId: newOsId, codigoOs, dominio, payments: appliedPayments,
         paCount: 1, serviceUnitsCount: Math.round(lines.reduce((a, l) => a + l.quantidade, 0)),
         taxaEntrega: totals.taxaEntrega, actor
       });
@@ -345,6 +391,8 @@ function createOrder(db, payload = {}, actor = {}) {
       const bomRes = deductOrderBomAndProducts(db, newOsId, actor);
       stockAlerts = bomRes.stockAlerts || [];
     }
+
+    refreshClientTotals(db, client.id);
 
     logAudit(db, {
       operadorId: actor.id || null, operadorNome: actor.nome || 'SISTEMA',
@@ -368,7 +416,10 @@ function createQuickBatchOrders(db, payload = {}, actor = {}) {
 
   db.transaction(() => {
     for (const row of rows) {
-      const single = createOrder(db, {
+      const meioLinha = row.meio_pagamento || meioPadrao;
+      const hasCustomPagamentos = Array.isArray(row.pagamentos) && row.pagamentos.length > 0;
+      const hasValorPago = row.valor_pago !== undefined && row.valor_pago !== null && row.valor_pago !== '';
+      const createPayload = {
         avulso: !row.cliente_id && !row.cliente_telefone,
         cliente_id: row.cliente_id,
         cliente_telefone: row.cliente_telefone,
@@ -376,11 +427,19 @@ function createQuickBatchOrders(db, payload = {}, actor = {}) {
         dominio: row.dominio || payload.dominio || 'OPTICA',
         modo_abertura: 'LOTE',
         enviar_direto_bancada: true,
-        itens: row.itens || [{ item_id: row.item_id, descricao: row.descricao, quantidade: row.quantidade || 1, valor_unitario: row.valor_unitario }],
-        pagamentos: row.pagamentos || [{ meio_pagamento: row.meio_pagamento || meioPadrao, valor: row.valor_pago || 999999 }]
-      }, actor);
+        itens: row.itens || [{ item_id: row.item_id, descricao: row.descricao, quantidade: row.quantidade || 1, valor_unitario: row.valor_unitario }]
+      };
+      if (hasCustomPagamentos) {
+        createPayload.pagamentos = row.pagamentos;
+      } else if (hasValorPago) {
+        createPayload.pagamentos = [{ meio_pagamento: meioLinha, valor: roundMoney(row.valor_pago) }];
+      } else {
+        createPayload.quitar_total_meio = meioLinha;
+      }
+      const single = createOrder(db, createPayload, actor);
       db.prepare("UPDATE ordens_servico SET status = 'ENTREGUE', pronto_em = datetime('now', 'localtime'), entregue_em = datetime('now', 'localtime') WHERE id = ?")
         .run(single.order.id);
+      refreshClientTotals(db, single.order.cliente_id);
       createdOrders.push(getOrderById(db, single.order.id));
       allAlerts.push(...(single.stockAlerts || []));
     }
@@ -391,8 +450,12 @@ function createQuickBatchOrders(db, payload = {}, actor = {}) {
 
 function amendOrder(db, osId, payload = {}, actor = {}) {
   const current = getOrderById(db, osId);
-  if (!['FILA', 'BANCADA', 'AGUARDANDO_PECA'].includes(current.status)) {
-    throw new ValidationError('Apenas OS em Fila, Bancada ou Aguardando Peca pode ser editada.');
+  const isReady = current.status === 'PRONTO';
+  if (!['FILA', 'BANCADA', 'AGUARDANDO_PECA', 'PRONTO'].includes(current.status)) {
+    throw new ValidationError('Apenas OS em Fila, Bancada, Aguardando Peca ou Pronto pode ser editada.');
+  }
+  if (isReady && payload.itens) {
+    throw new ValidationError('Em OS Pronta, altere apenas descontos, cortesia ou observacoes.');
   }
 
   let stockAlerts = [];
@@ -406,8 +469,8 @@ function amendOrder(db, osId, payload = {}, actor = {}) {
     }
 
     const saldoDevedor = roundMoney(Math.max(0, totals.valorTotal - roundMoney(current.valor_pago)));
-    const wasBomDeducted = current.bom_baixado === 1;
-    if (wasBomDeducted) reverseOrderBomAndProducts(db, current.id, current.codigo_os, 'Edicao de OS', actor);
+    const shouldRecomputeBom = Boolean(payload.itens) && current.bom_baixado === 1;
+    if (shouldRecomputeBom) reverseOrderBomAndProducts(db, current.id, current.codigo_os, 'Edicao de OS', actor);
 
     if (payload.itens) {
       db.prepare('UPDATE os_itens SET ativo = 0 WHERE os_id = ?').run(current.id);
@@ -420,23 +483,28 @@ function amendOrder(db, osId, payload = {}, actor = {}) {
       }
     }
 
+    const nextMaterial = payload.material_peca !== undefined ? String(payload.material_peca || '').trim().slice(0, 80) || null : current.material_peca;
+    if (payload.material_peca !== undefined && nextMaterial) {
+      learnAttribute(db, { categoria: 'MATERIAL', dominio: current.dominio, valor: nextMaterial });
+    }
+
     db.prepare(
       `UPDATE ordens_servico
        SET marca_modelo = ?, material_peca = ?, medida_aro_ponte_haste = ?, localizador_fisico = ?,
            observacoes = ?, subtotal = ROUND(?, 2), desconto_valor = ROUND(?, 2), desconto_tipo = ?,
-           taxa_entrega = ROUND(?, 2), valor_total = ROUND(?, 2), saldo_devedor = ROUND(?, 2)
+           eh_cortesia = ?, taxa_entrega = ROUND(?, 2), valor_total = ROUND(?, 2), saldo_devedor = ROUND(?, 2)
        WHERE id = ?`
     ).run(
       payload.marca_modelo !== undefined ? String(payload.marca_modelo || '').trim() || null : current.marca_modelo,
-      payload.material_peca !== undefined ? String(payload.material_peca || '').trim() || null : current.material_peca,
+      nextMaterial,
       payload.medida_aro_ponte_haste !== undefined ? String(payload.medida_aro_ponte_haste || '').trim() : current.medida_aro_ponte_haste,
       payload.localizador_fisico !== undefined ? String(payload.localizador_fisico || '').trim() : current.localizador_fisico,
       payload.observacoes !== undefined ? String(payload.observacoes || '').trim() || null : current.observacoes,
-      totals.subtotal, totals.descInput, totals.descTipo, totals.taxaEntrega, totals.valorTotal, saldoDevedor,
+      totals.subtotal, totals.descInput, totals.descTipo, totals.ehCortesia, totals.taxaEntrega, totals.valorTotal, saldoDevedor,
       current.id
     );
 
-    if (wasBomDeducted) {
+    if (shouldRecomputeBom) {
       stockAlerts = deductOrderBomAndProducts(db, current.id, actor).stockAlerts || [];
     }
     logAudit(db, {
@@ -502,8 +570,10 @@ function createReworkOrder(db, sourceOsId, payload = {}, actor = {}) {
 
 module.exports = {
   previewNextOsCode,
+  computeTotals,
   getOrderById,
   listOrders,
+  listOrdersPaginated,
   createOrder,
   createQuickBatchOrders,
   amendOrder,

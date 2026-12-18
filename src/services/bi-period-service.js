@@ -72,7 +72,7 @@ function resolvePeriodBounds(db, query = {}) {
     const mStart = (q - 1) * 3 + 1;
     const mEnd = q * 3;
     const lastDay = new Date(year, mEnd, 0).getDate();
-    return { mode, year, quarter: q, start: `${year}-${pad2(mStart)}-01`, end: `${year}-${pad2(mEnd)}-${pad2(lastDay)}`, label: `${q}o Trimestre/${year}` };
+    return { mode, year, quarter: q, start: `${year}-${pad2(mStart)}-01`, end: `${year}-${pad2(mEnd)}-${pad2(lastDay)}`, label: `${q}º Trimestre/${year}` };
   }
 
   if (mode === 'SEMESTER') {
@@ -80,7 +80,7 @@ function resolvePeriodBounds(db, query = {}) {
     const mStart = s === 1 ? 1 : 7;
     const mEnd = s === 1 ? 6 : 12;
     const lastDay = new Date(year, mEnd, 0).getDate();
-    return { mode, year, semester: s, start: `${year}-${pad2(mStart)}-01`, end: `${year}-${pad2(mEnd)}-${pad2(lastDay)}`, label: `${s}o Semestre/${year}` };
+    return { mode, year, semester: s, start: `${year}-${pad2(mStart)}-01`, end: `${year}-${pad2(mEnd)}-${pad2(lastDay)}`, label: `${s}º Semestre/${year}` };
   }
 
   if (mode === 'YEAR') {

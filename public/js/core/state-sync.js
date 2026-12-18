@@ -17,6 +17,7 @@
     currentRoute: 'atendimento',
     domainFilter: 'ALL',
     sidebarCollapsed: false,
+    clientId: null,
     connectedClients: 0,
     wsConnected: false
   };
@@ -30,8 +31,8 @@
     return Boolean(document.querySelector('[data-dirty-form="true"]'));
   }
 
-  function notify() {
-    for (const fn of listeners) fn(state);
+  function notify(meta = {}) {
+    for (const fn of listeners) fn(state, meta);
   }
 
   function subscribe(fn) {
@@ -44,15 +45,15 @@
     return () => wsListeners.delete(fn);
   }
 
-  function setState(patch) {
+  function setState(patch, meta = { reason: 'state' }) {
     Object.assign(state, patch);
-    notify();
+    notify({ ...meta, patch });
   }
 
   function flushDeferredIfIdle() {
     if (!deferredRefresh || isInteractingWithModalOrForm()) return;
     deferredRefresh = false;
-    notify();
+    notify({ reason: 'ws-sync' });
   }
 
   function connectWebSocket() {
@@ -75,21 +76,26 @@
           ws.send(JSON.stringify({ type: 'ping' }));
         }
       }, 25000);
-      notify();
+      notify({ reason: 'ws-status' });
     });
 
     ws.addEventListener('message', (ev) => {
       try {
         const msg = JSON.parse(ev.data);
+        if (msg.type === 'sync:hello' && msg.clientId) state.clientId = msg.clientId;
         if (msg.connectedClients !== undefined) {
           state.connectedClients = Number(msg.connectedClients || 0);
         }
         if (msg.type === 'pong') return;
         for (const fn of wsListeners) fn(msg);
+        if (msg.type === 'sync:clients' || msg.type === 'sync:hello') {
+          notify({ reason: 'ws-status', msg });
+          return;
+        }
         if (isInteractingWithModalOrForm()) {
           deferredRefresh = true;
         } else {
-          notify();
+          notify({ reason: 'ws-sync', msg });
         }
       } catch (_err) {
         // Ignora frames invalidos
@@ -100,7 +106,7 @@
       state.wsConnected = false;
       clearInterval(pingTimer);
       ws = null;
-      notify();
+      notify({ reason: 'ws-status' });
       if (state.operator) {
         clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(connectWebSocket, 3500);

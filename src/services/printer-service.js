@@ -6,6 +6,7 @@ const { execFile } = require('node:child_process');
 const QRCode = require('qrcode');
 const { roundMoney, formatBrl } = require('../utils/money');
 const { formatPhoneBr } = require('../utils/phone');
+const { isPrivateLanIp } = require('../utils/crypto-auth');
 const { logAudit } = require('./audit-service');
 const { getFullSettings } = require('./settings-service');
 
@@ -24,6 +25,13 @@ function toAscii(raw) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7E]/g, ' ');
+}
+
+function formatDateTimeBr(raw) {
+  const text = String(raw || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(text);
+  if (!m) return toAscii(text);
+  return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : `${m[3]}/${m[2]}/${m[1]}`;
 }
 
 function wrapLine(text, width) {
@@ -60,28 +68,37 @@ function hasLensRisk(order) {
 function buildEscPosLines(order, settings = {}, paperWidth = '80mm') {
   const cols = PAPER_COLUMNS[paperWidth] || 48;
   const sep = '-'.repeat(cols);
+  const blocks = settings.printer_config?.blocks || {};
+  const showSlogan = blocks.show_slogan !== false;
+  const showPieceInfo = blocks.show_piece_info !== false;
+  const showLocator = blocks.show_locator !== false;
+  const showLensRisk = blocks.show_lens_risk !== false;
+  const showClientStub = blocks.show_client_stub !== false;
+  const footerNote = toAscii(blocks.footer_note || 'Garantia tecnica de 90 dias no servico.').trim() || 'Garantia tecnica de 90 dias no servico.';
   const brand = toAscii(settings.brand_name || 'CTI Pro Oficina').toUpperCase();
   const lines = [];
 
   if (paperWidth === '50x30mm') {
     lines.push(`${order.codigo_os}`);
     lines.push(...wrapLine(order.cliente_nome || '', cols));
-    lines.push(...wrapLine(order.marca_modelo || order.material_peca || order.dominio, cols));
-    if (order.localizador_fisico) lines.push(`LOC: ${toAscii(order.localizador_fisico)}`);
+    if (showPieceInfo) lines.push(...wrapLine(order.marca_modelo || order.material_peca || order.dominio, cols));
+    if (showLocator && order.localizador_fisico) lines.push(`LOC: ${toAscii(order.localizador_fisico)}`);
     const firstItem = (order.itens || [])[0];
     if (firstItem) lines.push(...wrapLine(firstItem.descricao, cols));
     return lines;
   }
 
   lines.push(brand);
-  if (settings.brand_slogan) lines.push(...wrapLine(settings.brand_slogan, cols));
+  if (showSlogan && settings.brand_slogan) lines.push(...wrapLine(settings.brand_slogan, cols));
   lines.push(sep);
   lines.push(formatTwoCol(`OS: ${order.codigo_os}`, `Status: ${order.estagio_operacional || order.status}`, cols));
+  if (order.criado_em) lines.push(`Data: ${formatDateTimeBr(order.criado_em)}`);
   lines.push(...wrapLine(`Cliente: ${order.cliente_nome || ''} ${formatPhoneBr(order.cliente_telefone)}`, cols));
-  if (order.marca_modelo || order.material_peca) {
+  if (showPieceInfo && (order.marca_modelo || order.material_peca)) {
     lines.push(...wrapLine(`Peca: ${[order.marca_modelo, order.material_peca, order.medida_aro_ponte_haste].filter(Boolean).join(' | ')}`, cols));
   }
-  if (order.localizador_fisico) lines.push(`Localizador: ${toAscii(order.localizador_fisico)}`);
+  if (showLocator && order.localizador_fisico) lines.push(`Localizador: ${toAscii(order.localizador_fisico)}`);
+  if (showPieceInfo && order.observacoes) lines.push(...wrapLine(`Obs: ${order.observacoes}`, cols));
   lines.push(sep);
 
   for (const it of order.itens || []) {
@@ -89,22 +106,35 @@ function buildEscPosLines(order, settings = {}, paperWidth = '80mm') {
     lines.push(formatTwoCol('   Subtotal:', formatBrl(it.valor_total), cols));
   }
   lines.push(sep);
+  const subtotal = roundMoney(order.subtotal || 0);
+  const descRaw = roundMoney(order.desconto_valor || 0);
+  const descEfetivo = order.desconto_tipo === 'PERCENTUAL'
+    ? roundMoney(subtotal * (Math.min(100, Math.max(0, descRaw)) / 100))
+    : Math.min(subtotal, Math.max(0, descRaw));
+  if (descEfetivo > 0) {
+    lines.push(formatTwoCol('DESCONTO:', `- ${formatBrl(descEfetivo)}`, cols));
+  }
+  if (order.coleta_entrega && roundMoney(order.taxa_entrega || 0) > 0) {
+    lines.push(formatTwoCol('TAXA ENTREGA:', formatBrl(order.taxa_entrega), cols));
+  }
   lines.push(formatTwoCol('TOTAL:', formatBrl(order.valor_total), cols));
   lines.push(formatTwoCol('PAGO:', formatBrl(order.valor_pago), cols));
   lines.push(formatTwoCol('SALDO:', formatBrl(order.saldo_devedor), cols));
 
-  if (hasLensRisk(order)) {
+  if (showLensRisk && hasLensRisk(order)) {
     lines.push(sep);
     lines.push('TERMO DE RISCO EM LENTES:');
     lines.push(...wrapLine(`Condicoes previas: ${order.estado_lentes.join(', ')}. Cliente ciente de risco inerente ao desmonte/aquecimento.`, cols));
     lines.push('Assinatura: ________________________');
   }
 
-  lines.push(sep);
-  lines.push('--- PICOTE CANHOTO DO CLIENTE ---');
-  lines.push(`${order.codigo_os} | ${toAscii(order.cliente_nome || '')}`);
-  lines.push(formatTwoCol('Saldo retirar:', formatBrl(order.saldo_devedor), cols));
-  lines.push('Garantia tecnica de 90 dias no servico.');
+  if (showClientStub) {
+    lines.push(sep);
+    lines.push('--- PICOTE CANHOTO DO CLIENTE ---');
+    lines.push(`${order.codigo_os} | ${toAscii(order.cliente_nome || '')}`);
+    lines.push(formatTwoCol('Saldo retirar:', formatBrl(order.saldo_devedor), cols));
+    lines.push(...wrapLine(footerNote, cols));
+  }
   return lines;
 }
 
@@ -114,9 +144,6 @@ function buildEscPosBuffer(order, settings = {}, options = {}) {
   const chunks = [Buffer.from([0x1B, 0x40])]; // ESC @
   chunks.push(Buffer.from(`${lines.join('\n')}\n\n\n`, 'ascii'));
 
-  if (options.open_drawer ?? settings.printer_config?.open_drawer) {
-    chunks.push(Buffer.from([0x1B, 0x70, 0x00, 0x19, 0xFA]));
-  }
   if (options.auto_cut ?? settings.printer_config?.auto_cut ?? true) {
     chunks.push(Buffer.from([0x1D, 0x56, 0x01]));
   }
@@ -160,9 +187,18 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
   };
 }
 
+function isAllowedLocalPrinterHost(rawHost) {
+  const clean = String(rawHost || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!clean) return false;
+  return clean === 'localhost' || clean.endsWith('.local') || isPrivateLanIp(clean);
+}
+
 function sendTcpRaw(host, port, buffer, timeoutMs = 2500) {
   return new Promise((resolve, reject) => {
     if (!host) return reject(new Error('IP da impressora TCP nao configurado.'));
+    if (!isAllowedLocalPrinterHost(host)) {
+      return reject(new Error('IP da impressora TCP deve estar na rede local privada ou localhost.'));
+    }
     const socket = new net.Socket();
     let settled = false;
     const fail = (err) => {

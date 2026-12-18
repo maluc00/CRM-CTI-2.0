@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney, formatBrl } = require('../utils/money');
+const { cleanDisplayText, canonicalKey, preferAccentedLabel } = require('../utils/text-canonical');
 const { ValidationError, getFullSettings } = require('./settings-service');
 const {
   pad2,
@@ -20,8 +21,7 @@ const CUTLERY_HINT_RE = /\b(ALICATE|TESOURA|FACA|LAMINA|CUTELARIA|AFIACAO)\b/;
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const WEEKDAY_LABELS = { 0: 'Dom', 1: 'Seg', 2: 'Ter', 3: 'Qua', 4: 'Qui', 5: 'Sex', 6: 'Sab' };
 
-const stripAccents = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const normalizeServiceKey = (raw) => stripAccents(raw).toUpperCase().replace(/\s+/g, ' ').trim();
+const normalizeServiceKey = (raw) => canonicalKey(raw).toUpperCase();
 const parseJsonSafe = (raw, fb) => { try { return JSON.parse(raw); } catch (_e) { return fb; } };
 const pctDiff = (curr, base) => (base > 0 ? roundMoney(((curr - base) / base) * 100) : (curr > 0 ? 100 : 0));
 const priceSamples = (unitP, q) => (unitP > 0 ? Array(Math.min(50, Math.max(1, Math.round(q)))).fill(unitP) : []);
@@ -85,9 +85,11 @@ function createPeriodAccumulator() {
     return dailyMap.get(d);
   };
   const addService = (rawName, dominio, { qnt = 0, receita = 0, custoBom = 0, precos = [], min = null, max = null }) => {
-    const key = normalizeServiceKey(rawName) || 'SERVICO GERAL';
-    if (!serviceMap.has(key)) serviceMap.set(key, { servico: key, dominio: dominio || 'OPTICA', qnt: 0, receita: 0, custo_bom: 0, precos_amostra: [], min: null, max: null });
+    const cleanLabel = cleanDisplayText(rawName) || 'SERVICO GERAL';
+    const key = normalizeServiceKey(cleanLabel) || 'SERVICO GERAL';
+    if (!serviceMap.has(key)) serviceMap.set(key, { servico: cleanLabel, dominio: dominio || 'OPTICA', qnt: 0, receita: 0, custo_bom: 0, precos_amostra: [], min: null, max: null });
     const entry = serviceMap.get(key);
+    entry.servico = preferAccentedLabel(entry.servico, cleanLabel);
     entry.qnt = Math.round((entry.qnt + qnt) * 1000) / 1000;
     entry.receita = roundMoney(entry.receita + receita);
     entry.custo_bom = roundMoney(entry.custo_bom + custoBom);
@@ -126,6 +128,7 @@ function mergeLiveLedgerData(db, bounds, domCfg, catalog, acc) {
     const eff = r.tipo_movimento === 'ESTORNO' ? r.origem_tipo : r.tipo_movimento;
     const vBruto = roundMoney(r.valor_bruto || 0); const vTaxa = roundMoney(r.taxa_aplicada || 0); const vLiq = roundMoney(r.valor_liquido || 0);
     if ((eff === 'ENTRADA_OS' || eff === 'VENDA_PDV') && domCfg.revenueDomains.includes(r.dominio)) {
+      if (eff === 'ENTRADA_OS' && r.os_id && r.os_status !== 'ENTREGUE') continue;
       liveDaysSet.add(r.data_competencia);
       const day = acc.ensureDay(r.data_competencia);
       day.worked = true;
@@ -452,7 +455,7 @@ function simulatePriceAdjustment(db, payload = {}) {
   let ganhoPeriodo = 0;
   const detalhes = [];
   for (const s of ctx.serviceList) {
-    if ((selectedSet && !selectedSet.has(s.servico)) || s.qnt <= 0) continue;
+    if ((selectedSet && !selectedSet.has(normalizeServiceKey(s.servico))) || s.qnt <= 0) continue;
     const media = roundMoney(s.receita / s.qnt);
     const samples = s.precos_amostra.length > 0 ? s.precos_amostra : [media];
     const mediana = computeMedian(samples);

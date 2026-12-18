@@ -132,7 +132,10 @@ function parseZipBuffer(buffer) {
     throw err;
   }
 
+  const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
   const entries = [];
+  let totalUncompressed = 0;
   let ptr = cdOffset;
   for (let idx = 0; idx < totalEntries; idx += 1) {
     if (ptr + 46 > buf.length || buf.readUInt32LE(ptr) !== 0x02014b50) {
@@ -155,6 +158,13 @@ function parseZipBuffer(buffer) {
 
     if (name.endsWith('/')) continue;
 
+    if (uncompSize > MAX_ENTRY_BYTES) {
+      const err = new Error(`Entrada ZIP excede limite de 50 MB: ${name}`);
+      err.code = 'ZIP_LIMITE_EXCEDIDO';
+      err.statusCode = 400;
+      throw err;
+    }
+
     if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
       const err = new Error(`Cabecalho local invalido para ${name}.`);
       err.code = 'ZIP_INVALIDO';
@@ -171,10 +181,25 @@ function parseZipBuffer(buffer) {
     if (method === 0) {
       data = Buffer.from(rawSlice);
     } else if (method === 8) {
-      data = zlib.inflateRawSync(rawSlice);
+      try {
+        data = zlib.inflateRawSync(rawSlice, { maxOutputLength: MAX_ENTRY_BYTES });
+      } catch (_inflateErr) {
+        const err = new Error(`Entrada ZIP excede limite seguro de descompressao: ${name}`);
+        err.code = 'ZIP_LIMITE_EXCEDIDO';
+        err.statusCode = 400;
+        throw err;
+      }
     } else {
       const err = new Error(`Metodo de compressao ZIP (${method}) nao suportado para ${name}.`);
       err.code = 'ZIP_METODO_NAO_SUPORTADO';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    totalUncompressed += data.length;
+    if (totalUncompressed > MAX_TOTAL_BYTES) {
+      const err = new Error('Tamanho total extraido do ZIP excede o limite seguro de 80 MB.');
+      err.code = 'ZIP_LIMITE_EXCEDIDO';
       err.statusCode = 400;
       throw err;
     }

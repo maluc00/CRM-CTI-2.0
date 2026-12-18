@@ -51,7 +51,19 @@ function createPrinterRouter({ db, getPort }) {
     try {
       const order = getOrderById(db, req.params.id);
       const baseUrl = resolveBaseUrl(db, getPort);
-      const result = await printOrder(db, order, req.body || {}, actorFromReq(req), baseUrl);
+      const isGestao = req.operator?.perfil === 'GESTAO' || Boolean(req.gestaoElevated);
+      const body = req.body || {};
+      const opts = isGestao
+        ? {
+          paper_width: body.paper_width,
+          driver: body.driver,
+          tcp_host: body.tcp_host,
+          tcp_port: body.tcp_port,
+          usb_printer_name: body.usb_printer_name,
+          auto_cut: body.auto_cut
+        }
+        : { paper_width: body.paper_width };
+      const result = await printOrder(db, order, opts, actorFromReq(req), baseUrl);
       res.json(result);
     } catch (err) {
       next(err);

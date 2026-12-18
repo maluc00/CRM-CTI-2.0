@@ -55,27 +55,46 @@ function deriveMachineKey(dataDir) {
   return crypto.createHash('sha256').update(material, 'utf8').digest();
 }
 
-function sealLocalSecret(plainHex, dataDir) {
-  const key = deriveMachineKey(dataDir);
+function derivePortableMachineKey() {
+  const material = `${os.hostname()}|${os.userInfo().username}|CTI_PRO_VAULT_V2`;
+  return crypto.createHash('sha256').update(material, 'utf8').digest();
+}
+
+function decryptLocalWithKey(ivHex, tagHex, ctHex, key) {
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const plain = Buffer.concat([decipher.update(Buffer.from(ctHex, 'hex')), decipher.final()]);
+  return plain.toString('utf8');
+}
+
+function sealLocalSecret(plainHex, _dataDir) {
+  const key = derivePortableMachineKey();
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(String(plainHex), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `${iv.toString('hex')}.${tag.toString('hex')}.${encrypted.toString('hex')}`;
+  return `v2:${iv.toString('hex')}.${tag.toString('hex')}.${encrypted.toString('hex')}`;
 }
 
 function unsealLocalSecret(sealed, dataDir) {
-  const parts = String(sealed || '').split('.');
+  const raw = String(sealed || '');
+  const isV2 = raw.startsWith('v2:');
+  const body = isV2 ? raw.slice(3) : raw;
+  const parts = body.split('.');
   if (parts.length !== 3) return null;
-  try {
-    const key = deriveMachineKey(dataDir);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[0], 'hex'));
-    decipher.setAuthTag(Buffer.from(parts[1], 'hex'));
-    const plain = Buffer.concat([decipher.update(Buffer.from(parts[2], 'hex')), decipher.final()]);
-    return plain.toString('utf8');
-  } catch (_err) {
-    return null;
+
+  const keysToTry = isV2
+    ? [derivePortableMachineKey()]
+    : [deriveMachineKey(dataDir), derivePortableMachineKey()];
+
+  for (const key of keysToTry) {
+    try {
+      return decryptLocalWithKey(parts[0], parts[1], parts[2], key);
+    } catch (_err) {
+      // Tenta proxima chave compativel
+    }
   }
+  return null;
 }
 
 function encryptEnvelope(payloadBuffer, password, metadata = {}) {

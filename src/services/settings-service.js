@@ -135,7 +135,11 @@ function updateSettings(db, patch = {}, actor = {}) {
   for (const [field, dbKey] of jsonFields) {
     if (patch[field] !== undefined && typeof patch[field] === 'object' && patch[field] !== null) {
       if (!PRIVATE_CONFIG_KEYS.has(dbKey)) {
-        updates.push([dbKey, JSON.stringify(patch[field])]);
+        const valueToSave = { ...patch[field] };
+        if (field === 'printer_config') {
+          delete valueToSave.open_drawer;
+        }
+        updates.push([dbKey, JSON.stringify(valueToSave)]);
       }
     }
   }

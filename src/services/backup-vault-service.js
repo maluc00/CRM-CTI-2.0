@@ -16,6 +16,12 @@ const {
   recycleDeliveredMedia: runRecycleDeliveredMedia
 } = require('./backup-media-service');
 const {
+  createCompleteBackupWithMedia,
+  extractCompleteBackupPayload,
+  computeWeeklyReminder
+} = require('./backup-complete-service');
+const { getCloudConfig } = require('./cloud-upload-service');
+const {
   createVaultError,
   hashMasterPassword,
   verifyMasterPassword,
@@ -24,18 +30,22 @@ const {
   inspectArchiveHeader,
   decryptEnvelope,
   writeEncryptedArchive,
+  writeAtomicBuffer,
   mirrorBackupFile,
   detectCloudSyncWarning
 } = require('../utils/vault-crypto');
 
 const CONFIG_KEY_VAULT = 'backup_vault_config_json';
 const CONFIG_KEY_AUTO_KEY = 'backup_vault_auto_key_sealed';
+const AUTO_TAGS = new Set(['fechamento-caixa', 'pre-update', 'pre-restore', 'auto-agendado']);
 
 const DEFAULT_VAULT_CONFIG = {
   retention_count: 15,
   recycle_months: 6,
   mirror_dir: '',
   auto_backup_on_cash_close: true,
+  auto_backup_interval_hours: 4,
+  weekly_full_reminder_days: 7,
   master_password_hash: ''
 };
 
@@ -74,6 +84,8 @@ function readRawVaultConfig(db) {
       recycle_months: clampInt(parsed.recycle_months, 1, 60, 6),
       mirror_dir: String(parsed.mirror_dir || '').trim(),
       auto_backup_on_cash_close: parsed.auto_backup_on_cash_close !== false,
+      auto_backup_interval_hours: clampInt(parsed.auto_backup_interval_hours, 0, 24, 4),
+      weekly_full_reminder_days: clampInt(parsed.weekly_full_reminder_days, 1, 30, 7),
       master_password_hash: String(parsed.master_password_hash || '')
     };
   } catch (_err) {
@@ -108,6 +120,8 @@ function getVaultConfig(db, dataDir) {
     recycle_months: raw.recycle_months,
     mirror_dir: raw.mirror_dir,
     auto_backup_on_cash_close: raw.auto_backup_on_cash_close,
+    auto_backup_interval_hours: raw.auto_backup_interval_hours,
+    weekly_full_reminder_days: raw.weekly_full_reminder_days,
     has_master_password: hasMaster,
     key_mode: hasMaster ? 'USER' : 'AUTO',
     cloud_sync_warning: detectCloudSyncWarning(dataDir)
@@ -129,6 +143,12 @@ function updateVaultConfig(db, dataDir, payload = {}, actor = null) {
     auto_backup_on_cash_close: payload.auto_backup_on_cash_close !== undefined
       ? Boolean(payload.auto_backup_on_cash_close)
       : current.auto_backup_on_cash_close,
+    auto_backup_interval_hours: payload.auto_backup_interval_hours !== undefined
+      ? clampInt(payload.auto_backup_interval_hours, 0, 24, current.auto_backup_interval_hours)
+      : current.auto_backup_interval_hours,
+    weekly_full_reminder_days: payload.weekly_full_reminder_days !== undefined
+      ? clampInt(payload.weekly_full_reminder_days, 1, 30, current.weekly_full_reminder_days)
+      : current.weekly_full_reminder_days,
     master_password_hash: current.master_password_hash
   };
 
@@ -173,7 +193,7 @@ function ensureAutoVaultPassword(db, dataDir) {
 
 function resolveBackupKey(db, dataDir, rawCfg, opts = {}) {
   const tag = String(opts.tag || 'manual').toLowerCase();
-  const isSystemAutoTag = tag === 'fechamento-caixa' || tag === 'pre-update' || tag === 'pre-restore';
+  const isSystemAutoTag = AUTO_TAGS.has(tag);
   const provided = typeof opts.password === 'string' ? opts.password.trim() : '';
 
   if (provided) {
@@ -236,10 +256,11 @@ function createConsistentSnapshot(db, tempDbPath) {
 function createLightningBackup(db, dataDir, opts = {}, actor = null) {
   const rawCfg = readRawVaultConfig(db);
   const { password, keyMode } = resolveBackupKey(db, dataDir, rawCfg, opts);
-  const backupDir = path.resolve(dataDir, 'backups');
+  const safeTag = String(opts.tag || 'manual').toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 28) || 'manual';
+  const folder = AUTO_TAGS.has(safeTag) ? 'automaticos' : 'manuais';
+  const backupDir = path.resolve(dataDir, 'backups', folder);
   fs.mkdirSync(backupDir, { recursive: true });
 
-  const safeTag = String(opts.tag || 'manual').toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 28) || 'manual';
   const fileName = `cti-db-${formatTimestampSlug()}-${safeTag}.ctibkp`;
   const destPath = path.join(backupDir, fileName);
   const tempSnapPath = path.join(backupDir, `.snap-${process.pid}-${Date.now()}.db`);
@@ -253,6 +274,7 @@ function createLightningBackup(db, dataDir, opts = {}, actor = null) {
     const { sizeBytes } = writeEncryptedArchive(destPath, snapBuffer, password, {
       kind: 'SQLITE_FULL',
       tag: safeTag,
+      folder,
       key_mode: keyMode,
       db_sha256: dbSha256,
       schema_version: getDatabaseSchemaVersion(db),
@@ -270,8 +292,8 @@ function createLightningBackup(db, dataDir, opts = {}, actor = null) {
         modulo: 'COFRE',
         acao: 'CRIAR_BACKUP_DB',
         entidade: 'backups',
-        resumo: `Backup .ctibkp gerado (${fileName}, modo=${keyMode})`,
-        detalhes: { fileName, sizeBytes, keyMode, tag: safeTag, mirror },
+        resumo: `Backup .ctibkp gerado (${folder}/${fileName}, modo=${keyMode})`,
+        detalhes: { fileName, folder, sizeBytes, keyMode, tag: safeTag, mirror },
         ipOrigem: actor.ipOrigem || '127.0.0.1'
       });
     }
@@ -279,6 +301,7 @@ function createLightningBackup(db, dataDir, opts = {}, actor = null) {
     return {
       file_name: fileName,
       file_path: destPath,
+      folder,
       size_bytes: sizeBytes,
       key_mode: keyMode,
       tag: safeTag,
@@ -292,6 +315,18 @@ function createLightningBackup(db, dataDir, opts = {}, actor = null) {
       try { fs.unlinkSync(tempSnapPath); } catch (_err) { /* Ignora */ }
     }
   }
+}
+
+function createCompleteBackup(db, dataDir, opts = {}, actor = null) {
+  return createCompleteBackupWithMedia(db, dataDir, opts, actor, {
+    readRawVaultConfig,
+    resolveBackupKey,
+    formatTimestampSlug,
+    createConsistentSnapshot,
+    getDatabaseSchemaVersion,
+    readPackageVersion,
+    setConfigValue
+  });
 }
 
 function createIncrementalMediaBackup(db, dataDir, opts = {}, actor = null) {
@@ -312,12 +347,17 @@ function getSafeBackupFilePath(dataDir, fileName) {
   if (!cleanName || !cleanName.endsWith('.ctibkp')) {
     throw createVaultError('Nome de arquivo .ctibkp invalido.', 'ARQUIVO_CTIBKP_INVALIDO', 400);
   }
-  const backupDir = path.resolve(dataDir, 'backups');
-  const fullPath = path.resolve(backupDir, cleanName);
-  if (!fullPath.startsWith(backupDir + path.sep) || !fs.existsSync(fullPath)) {
+  const backupRoot = path.resolve(dataDir, 'backups');
+  const candidates = [
+    path.resolve(backupRoot, 'automaticos', cleanName),
+    path.resolve(backupRoot, 'manuais', cleanName),
+    path.resolve(backupRoot, cleanName)
+  ];
+  const hit = candidates.find((p) => p.startsWith(backupRoot + path.sep) && fs.existsSync(p));
+  if (!hit) {
     throw createVaultError('Arquivo de backup nao encontrado no cofre.', 'BACKUP_NAO_ENCONTRADO', 404);
   }
-  return fullPath;
+  return hit;
 }
 
 function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
@@ -336,7 +376,7 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
   }
 
   const { header } = inspectArchiveHeader(archiveBuffer);
-  if (header.kind !== 'SQLITE_FULL') {
+  if (header.kind !== 'SQLITE_FULL' && header.kind !== 'FULL_WITH_MEDIA') {
     throw createVaultError('Este .ctibkp contem midias incrementais e nao o banco SQLite principal.', 'TIPO_BACKUP_INCOMPATIVEL', 400);
   }
 
@@ -351,11 +391,19 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
   }
 
   const { payload } = decryptEnvelope(archiveBuffer, decryptionKey);
-  if (payload.length < 100 || payload.subarray(0, 16).toString('utf8') !== 'SQLite format 3\0') {
+  let dbPayload = payload;
+  let mediaFilesToRestore = [];
+  if (header.kind === 'FULL_WITH_MEDIA') {
+    const extracted = extractCompleteBackupPayload(payload);
+    dbPayload = extracted.dbBuffer;
+    mediaFilesToRestore = extracted.mediaFiles;
+  }
+
+  if (dbPayload.length < 100 || dbPayload.subarray(0, 16).toString('utf8') !== 'SQLite format 3\0') {
     throw createVaultError('Conteudo decifrado nao e um banco SQLite valido.', 'SQLITE_INVALIDO', 400);
   }
   if (header.db_sha256) {
-    const actualHash = crypto.createHash('sha256').update(payload).digest('hex');
+    const actualHash = crypto.createHash('sha256').update(dbPayload).digest('hex');
     if (actualHash !== header.db_sha256) {
       throw createVaultError('Checksum SHA-256 do banco restaurado divergiu do cabecalho.', 'SHA256_DIVERGENTE', 400);
     }
@@ -367,7 +415,7 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
 
   let preRestoreBackup = null;
   try {
-    fs.writeFileSync(tempRestorePath, payload);
+    fs.writeFileSync(tempRestorePath, dbPayload);
     const probe = openDatabase(tempRestorePath);
     try {
       const check = probe.pragma('integrity_check');
@@ -392,6 +440,16 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
     db.reopen(targetDbPath);
     const migrations = runPendingMigrations(db);
 
+    if (mediaFilesToRestore.length > 0) {
+      const mediaRoot = path.resolve(dataDir, 'media');
+      for (const mf of mediaFilesToRestore) {
+        const destMedia = path.resolve(mediaRoot, mf.rel);
+        if (destMedia.startsWith(mediaRoot + path.sep)) {
+          writeAtomicBuffer(destMedia, mf.data);
+        }
+      }
+    }
+
     if (actor) {
       logAudit(db, {
         operadorId: actor.id || null,
@@ -400,7 +458,7 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
         acao: 'RESTAURAR_BACKUP',
         entidade: 'database',
         resumo: `Banco restaurado a partir de ${sourceLabel}`,
-        detalhes: { sourceLabel, preRestore: preRestoreBackup.file_name },
+        detalhes: { sourceLabel, preRestore: preRestoreBackup.file_name, restoredMediaCount: mediaFilesToRestore.length },
         ipOrigem: actor.ipOrigem || '127.0.0.1'
       });
     }
@@ -409,7 +467,8 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
       ok: true,
       restored_from: sourceLabel,
       pre_restore_backup: preRestoreBackup.file_name,
-      schema_version: migrations.currentVersion,
+      restored_media_count: mediaFilesToRestore.length,
+      schema_version: migrations.current_version,
       migrations
     };
   } finally {
@@ -419,48 +478,64 @@ function restoreEncryptedBackup(db, dataDir, opts = {}, actor = null) {
   }
 }
 
-function listVaultBackups(db, dataDir) {
-  const backupDir = path.resolve(dataDir, 'backups');
-  const files = fs.existsSync(backupDir)
-    ? fs.readdirSync(backupDir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ctibkp'))
-    : [];
-
-  const backups = files.map((entry) => {
-    const fullPath = path.join(backupDir, entry.name);
-    const stat = fs.statSync(fullPath);
-    let header = {};
-    try {
-      const fd = fs.openSync(fullPath, 'r');
-      const headBuf = Buffer.alloc(Math.min(stat.size, 8192));
-      fs.readSync(fd, headBuf, 0, headBuf.length, 0);
-      fs.closeSync(fd);
-      const len = headBuf.length >= 12 ? headBuf.readUInt32BE(8) : 0;
-      if (len > 0 && 12 + len <= headBuf.length) {
-        header = JSON.parse(headBuf.subarray(12, 12 + len).toString('utf8'));
+function readBackupEntriesFromFolder(folderPath, folderName) {
+  if (!fs.existsSync(folderPath)) return [];
+  return fs.readdirSync(folderPath, { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith('.ctibkp'))
+    .map((entry) => {
+      const fullPath = path.join(folderPath, entry.name);
+      const stat = fs.statSync(fullPath);
+      let header = {};
+      try {
+        const fd = fs.openSync(fullPath, 'r');
+        const headBuf = Buffer.alloc(Math.min(stat.size, 8192));
+        fs.readSync(fd, headBuf, 0, headBuf.length, 0);
+        fs.closeSync(fd);
+        const len = headBuf.length >= 12 ? headBuf.readUInt32BE(8) : 0;
+        if (len > 0 && 12 + len <= headBuf.length) {
+          header = JSON.parse(headBuf.subarray(12, 12 + len).toString('utf8'));
+        }
+      } catch (_err) {
+        header = {};
       }
-    } catch (_err) {
-      header = {};
-    }
+      return {
+        file_name: entry.name,
+        folder: header.folder || folderName,
+        size_bytes: stat.size,
+        mtime_ms: stat.mtimeMs,
+        mtime_iso: stat.mtime.toISOString(),
+        kind: header.kind || (entry.name.startsWith('cti-media-') ? 'MEDIA_INCREMENTAL' : 'SQLITE_FULL'),
+        tag: header.tag || '',
+        key_mode: header.key_mode || 'AUTO',
+        media_count: Number(header.media_count || 0),
+        schema_version: header.schema_version || '',
+        app_version: header.app_version || ''
+      };
+    });
+}
 
-    return {
-      file_name: entry.name,
-      size_bytes: stat.size,
-      mtime_iso: stat.mtime.toISOString(),
-      kind: header.kind || (entry.name.startsWith('cti-media-') ? 'MEDIA_INCREMENTAL' : 'SQLITE_FULL'),
-      tag: header.tag || '',
-      key_mode: header.key_mode || 'AUTO',
-      schema_version: header.schema_version || '',
-      app_version: header.app_version || ''
-    };
-  }).sort((a, b) => (b.mtime_iso || '').localeCompare(a.mtime_iso || ''));
+function listVaultBackups(db, dataDir) {
+  const backupRoot = path.resolve(dataDir, 'backups');
+  const backups = [
+    ...readBackupEntriesFromFolder(path.join(backupRoot, 'automaticos'), 'automaticos'),
+    ...readBackupEntriesFromFolder(path.join(backupRoot, 'manuais'), 'manuais'),
+    ...readBackupEntriesFromFolder(backupRoot, 'raiz')
+  ].sort((a, b) => (b.mtime_iso || '').localeCompare(a.mtime_iso || ''));
 
+  const cfg = getVaultConfig(db, dataDir);
   const mediaRow = db.prepare(
     'SELECT COUNT(*) AS total_fotos, COALESCE(SUM(tamanho_bytes), 0) AS total_bytes FROM os_fotos WHERE ativo = 1'
   ).get();
 
   return {
-    config: getVaultConfig(db, dataDir),
+    config: cfg,
     backups,
+    folders: {
+      automaticos: backups.filter((b) => b.folder === 'automaticos').length,
+      manuais: backups.filter((b) => b.folder === 'manuais').length
+    },
+    weekly_reminder: computeWeeklyReminder(db, backups, cfg.weekly_full_reminder_days),
+    cloud_config: getCloudConfig(db),
     media_stats: {
       total_fotos: Number(mediaRow?.total_fotos || 0),
       total_bytes: Number(mediaRow?.total_bytes || 0)
@@ -468,14 +543,31 @@ function listVaultBackups(db, dataDir) {
   };
 }
 
+function runScheduledAutoBackupIfDue(db, dataDir) {
+  const rawCfg = readRawVaultConfig(db);
+  const hours = Number(rawCfg.auto_backup_interval_hours || 0);
+  if (hours <= 0) return { skipped: true, reason: 'disabled' };
+
+  const autoDir = path.resolve(dataDir, 'backups', 'automaticos');
+  const existing = readBackupEntriesFromFolder(autoDir, 'automaticos').sort((a, b) => b.mtime_ms - a.mtime_ms);
+  const intervalMs = hours * 3600 * 1000;
+  if (existing.length > 0 && (Date.now() - existing[0].mtime_ms) < intervalMs) {
+    return { skipped: true, reason: 'not_due_yet', next_in_ms: intervalMs - (Date.now() - existing[0].mtime_ms) };
+  }
+  const created = createLightningBackup(db, dataDir, { tag: 'auto-agendado', forceAutoKey: true }, null);
+  return { skipped: false, ...created };
+}
+
 module.exports = {
   getVaultConfig,
   updateVaultConfig,
   ensureAutoVaultPassword,
   createLightningBackup,
+  createCompleteBackup,
   createIncrementalMediaBackup,
   recycleDeliveredMedia,
   restoreEncryptedBackup,
   listVaultBackups,
-  getSafeBackupFilePath
+  getSafeBackupFilePath,
+  runScheduledAutoBackupIfDue
 };

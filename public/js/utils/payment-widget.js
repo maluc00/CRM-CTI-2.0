@@ -1,38 +1,62 @@
 (function attachCtiPaymentWidget(global) {
   'use strict';
 
-  function roundMoney(v) {
-    const n = Number(v || 0);
-    return Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 100) / 100 : 0;
-  }
+  const pMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.parseMoney(v) : Number(v || 0) || 0);
+  const roundMoney = (v) => Math.round((pMoney(v) + Number.EPSILON) * 100) / 100;
+  const formatMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`);
+  const fmtInp = (v) => (Number(v || 0) > 0 && global.CTI_FMT ? global.CTI_FMT.formatMoneyInput(v) : '');
+  const METHODS = [
+    ['PIX', 'PIX'],
+    ['ESPECIE', 'Dinheiro'],
+    ['CARTAO_DEBITO', 'Débito'],
+    ['CARTAO_CREDITO', 'Crédito']
+  ];
 
-  function formatMoney(v) {
-    return `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+  function makeSplitRow(meio = 'PIX', valor = 0) {
+    return { meio, valor: Math.max(0, roundMoney(valor)), parcelado: false, recebido: 0 };
   }
 
   function createState(initialAmount = 0) {
-    const val = roundMoney(initialAmount);
+    const val = Math.max(0, roundMoney(initialAmount));
+    const half = roundMoney(val / 2);
     return {
       payMethod: 'PIX',
       cashReceived: val,
       creditParcelado: false,
-      splitMethod1: 'PIX',
-      splitAmount1: roundMoney(val / 2),
-      splitMethod2: 'ESPECIE',
+      splits: [
+        makeSplitRow('PIX', half),
+        makeSplitRow('ESPECIE', Math.max(0, roundMoney(val - half)))
+      ],
       pixInfo: { configured: false, qrSvg: '', payload: '' },
       pixFetchSeq: 0
     };
   }
 
+  function syncTarget(st, newTarget) {
+    const val = Math.max(0, roundMoney(newTarget));
+    if (st.payMethod === 'ESPECIE') st.cashReceived = val;
+    if (st.splits.length === 2) {
+      const half = roundMoney(val / 2);
+      st.splits[0].valor = half;
+      st.splits[1].valor = Math.max(0, roundMoney(val - half));
+    }
+  }
+
   function buildPayload(st, targetVal) {
-    const val = roundMoney(targetVal);
+    const val = Math.max(0, roundMoney(targetVal));
     if (st.payMethod === 'SPLIT') {
-      const v1 = Math.min(val, Math.max(0, roundMoney(st.splitAmount1)));
-      const v2 = roundMoney(val - v1);
-      const list = [];
-      if (v1 > 0) list.push({ meio_pagamento: st.splitMethod1, valor: v1 });
-      if (v2 > 0) list.push({ meio_pagamento: st.splitMethod2, valor: v2 });
-      return list;
+      return st.splits
+        .filter((r) => roundMoney(r.valor) > 0)
+        .map((r) => {
+          const v = roundMoney(r.valor);
+          const rec = r.meio === 'ESPECIE' && roundMoney(r.recebido) > v ? roundMoney(r.recebido) : undefined;
+          return {
+            meio_pagamento: r.meio,
+            valor: v,
+            parcelado: r.meio === 'CARTAO_CREDITO' ? Boolean(r.parcelado) : false,
+            valor_recebido: rec
+          };
+        });
     }
     return [{
       meio_pagamento: st.payMethod,
@@ -46,26 +70,36 @@
     const { escapeHtml } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
     if (!pixInfo.configured) {
-      return '<div class="pdv-pix-card"><p class="form-hint">Chave PIX nao cadastrada. Configure em <strong>Gestao &gt; Ajustes</strong> para gerar QR automatico.</p></div>';
+      return '<div class="pdv-pix-card"><p class="form-hint">Chave PIX não cadastrada. Configure em <strong>Configurações &gt; Geral</strong> para gerar QR automático.</p></div>';
     }
     return `
       <div class="pdv-pix-card">
         <div class="pdv-pix-qr">${pixInfo.qrSvg || ''}</div>
         <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;">
-          <strong>PIX Copia-e-Cola Instantaneo</strong>
+          <strong>PIX Copia-e-Cola Instantâneo</strong>
           <span class="form-hint mono" style="word-break:break-all; font-size:11px;">${escapeHtml((pixInfo.payload || '').slice(0, 64))}...</span>
           <button type="button" class="btn btn-sm" id="btn-copy-pix-pdv">
-            <span class="icon">${icon('copy')}</span><span>Copiar Codigo PIX</span>
+            <span class="icon">${icon('copy')}</span><span>Copiar Código PIX</span>
           </button>
         </div>
       </div>
     `;
   }
 
+  function getPixAmountForState(st, targetAmount) {
+    const val = Math.max(0, roundMoney(targetAmount));
+    if (st.payMethod === 'PIX') return val;
+    if (st.payMethod !== 'SPLIT') return 0;
+    return roundMoney(st.splits.reduce((acc, r) => acc + (r.meio === 'PIX' ? Math.max(0, roundMoney(r.valor)) : 0), 0));
+  }
+
   function renderHtml(st, targetAmount) {
+    const { escapeHtml } = global.CTI_UI;
+    const { icon } = global.CTI_ICONS;
     const troco = st.payMethod === 'ESPECIE' ? Math.max(0, roundMoney(st.cashReceived - targetAmount)) : 0;
-    const v1 = Math.min(targetAmount, Math.max(0, roundMoney(st.splitAmount1)));
-    const v2 = roundMoney(targetAmount - v1);
+    const pixAmount = getPixAmountForState(st, targetAmount);
+    const splitSum = roundMoney(st.splits.reduce((acc, r) => acc + Math.max(0, roundMoney(r.valor)), 0));
+    const splitRem = roundMoney(targetAmount - splitSum);
 
     return `
       <div class="auth-form" style="gap:10px;">
@@ -75,8 +109,8 @@
             ${[
               ['PIX', 'PIX'],
               ['ESPECIE', 'Dinheiro'],
-              ['CARTAO_DEBITO', 'Debito'],
-              ['CARTAO_CREDITO', 'Credito'],
+              ['CARTAO_DEBITO', 'Débito'],
+              ['CARTAO_CREDITO', 'Crédito'],
               ['SPLIT', 'Dividir']
             ].map(([k, lbl]) => `
               <button type="button" class="pay-pill-btn ${st.payMethod === k ? 'is-active' : ''}" data-pay-pill="${k}">${lbl}</button>
@@ -89,7 +123,7 @@
         ${st.payMethod === 'ESPECIE' ? `
           <div class="form-group">
             <label class="form-label" for="pdv-cash-rec">Valor Entregue pelo Cliente (R$)</label>
-            <input id="pdv-cash-rec" class="form-control mono" type="number" step="0.01" value="${st.cashReceived}" />
+            <input id="pdv-cash-rec" class="form-control mono" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(st.cashReceived))}" />
             <div class="chip-grid" style="margin-top:4px;">
               ${[targetAmount, 20, 50, 100, 200].map((v, idx) => `
                 <button type="button" class="chip-btn mono" data-quick-cash="${v}">${idx === 0 ? 'Exato' : `R$ ${v}`}</button>
@@ -104,100 +138,178 @@
 
         ${st.payMethod === 'CARTAO_CREDITO' ? `
           <div class="segmented">
-            <button type="button" class="segmented-btn ${!st.creditParcelado ? 'is-active' : ''}" data-parc="0">A vista (1x)</button>
+            <button type="button" class="segmented-btn ${!st.creditParcelado ? 'is-active' : ''}" data-parc="0">À vista (1x)</button>
             <button type="button" class="segmented-btn ${st.creditParcelado ? 'is-active' : ''}" data-parc="1">Parcelado</button>
           </div>
         ` : ''}
 
         ${st.payMethod === 'SPLIT' ? `
           <div class="card card-pad" style="padding:10px; gap:8px; display:flex; flex-direction:column;">
-            <div class="grid-2">
-              <select id="split-m1" class="form-select">
-                <option value="PIX" ${st.splitMethod1 === 'PIX' ? 'selected' : ''}>PIX</option>
-                <option value="ESPECIE" ${st.splitMethod1 === 'ESPECIE' ? 'selected' : ''}>Dinheiro</option>
-                <option value="CARTAO_DEBITO" ${st.splitMethod1 === 'CARTAO_DEBITO' ? 'selected' : ''}>Debito</option>
-                <option value="CARTAO_CREDITO" ${st.splitMethod1 === 'CARTAO_CREDITO' ? 'selected' : ''}>Credito</option>
-              </select>
-              <input id="split-v1" class="form-control mono" type="number" step="0.01" value="${v1}" />
+            ${st.splits.map((row, idx) => `
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <select class="form-select" style="flex:1 1 110px;" data-split-meio="${idx}">
+                  ${METHODS.map(([k, lbl]) => `<option value="${k}" ${row.meio === k ? 'selected' : ''}>${lbl}</option>`).join('')}
+                </select>
+                <input class="form-control mono" style="width:110px;" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" data-split-val="${idx}" value="${escapeHtml(fmtInp(row.valor))}" />
+                ${row.meio === 'CARTAO_CREDITO' ? `
+                  <button type="button" class="chip-btn ${row.parcelado ? 'is-active' : ''}" data-split-parc="${idx}">${row.parcelado ? 'Parc.' : '1x'}</button>
+                ` : ''}
+                ${row.meio === 'ESPECIE' ? `
+                  <input class="form-control mono" style="width:105px;" type="text" inputmode="decimal" data-mask="money" placeholder="Receb. R$" data-split-rec="${idx}" value="${escapeHtml(fmtInp(row.recebido))}" />
+                ` : ''}
+                ${st.splits.length > 2 ? `
+                  <button type="button" class="btn btn-sm btn-ghost btn-icon" data-split-del="${idx}" aria-label="Remover forma"><span class="icon">${icon('close')}</span></button>
+                ` : ''}
+              </div>
+            `).join('')}
+            <div class="row-between" style="flex-wrap:wrap; gap:6px; padding-top:2px;">
+              <div style="display:flex; gap:6px; align-items:center;">
+                ${st.splits.length < 4 ? `<button type="button" class="btn btn-sm" data-split-add>+ Forma</button>` : ''}
+                ${splitRem > 0.009 ? `<button type="button" class="chip-btn" data-split-fill>Completar última</button>` : ''}
+              </div>
+              <span id="split-summary-label" class="form-hint mono">
+                Alocado: <strong>${formatMoney(splitSum)}</strong> | ${splitRem > 0.009 ? `Restante: ${formatMoney(splitRem)}` : (splitRem < -0.009 ? `Excedente: ${formatMoney(Math.abs(splitRem))}` : 'Fechado')}
+              </span>
             </div>
-            <div class="grid-2">
-              <select id="split-m2" class="form-select">
-                <option value="ESPECIE" ${st.splitMethod2 === 'ESPECIE' ? 'selected' : ''}>Dinheiro</option>
-                <option value="PIX" ${st.splitMethod2 === 'PIX' ? 'selected' : ''}>PIX</option>
-                <option value="CARTAO_DEBITO" ${st.splitMethod2 === 'CARTAO_DEBITO' ? 'selected' : ''}>Debito</option>
-                <option value="CARTAO_CREDITO" ${st.splitMethod2 === 'CARTAO_CREDITO' ? 'selected' : ''}>Credito</option>
-              </select>
-              <input class="form-control mono" type="text" value="${formatMoney(v2)}" disabled />
-            </div>
+            ${pixAmount > 0 ? `<div id="pdv-pix-slot">${renderPixBlock(st.pixInfo)}</div>` : ''}
           </div>
         ` : ''}
       </div>
     `;
   }
 
-  function bindCopyButton(mount, st) {
-    mount.querySelector('#btn-copy-pix-pdv')?.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(st.pixInfo.payload);
-        global.CTI_UI.Toast.show('PIX Copia-e-Cola copiado.', 'ok');
-      } catch (_err) {
-        global.CTI_UI.Toast.show('Codigo pronto no painel.', 'info');
-      }
-    });
-  }
-
   function bindAndRefresh(mount, st, targetAmount, txid, rerender) {
-    bindCopyButton(mount, st);
+    mount._pwCtx = { st, targetAmount, txid, rerender };
 
-    for (const b of mount.querySelectorAll('[data-pay-pill]')) {
-      b.addEventListener('click', () => {
-        st.payMethod = b.getAttribute('data-pay-pill');
-        if (st.payMethod === 'ESPECIE' && st.cashReceived < targetAmount) st.cashReceived = targetAmount;
-        if (st.payMethod === 'SPLIT' && (st.splitAmount1 <= 0 || st.splitAmount1 >= targetAmount)) {
-          st.splitAmount1 = roundMoney(targetAmount / 2);
+    if (mount.dataset.pwBound !== '1') {
+      mount.dataset.pwBound = '1';
+
+      mount.addEventListener('click', async (ev) => {
+        const ctx = mount._pwCtx;
+        if (!ctx) return;
+
+        if (ev.target.closest('#btn-copy-pix-pdv')) {
+          try {
+            await navigator.clipboard.writeText(ctx.st.pixInfo.payload);
+            global.CTI_UI.Toast.show('PIX Copia-e-Cola copiado.', 'ok');
+          } catch (_err) {
+            global.CTI_UI.Toast.show('Código pronto no painel.', 'info');
+          }
+          return;
         }
-        rerender();
+
+        const pillBtn = ev.target.closest('[data-pay-pill]');
+        if (pillBtn) {
+          ctx.st.payMethod = pillBtn.getAttribute('data-pay-pill');
+          if (ctx.st.payMethod === 'ESPECIE' && ctx.st.cashReceived < ctx.targetAmount) {
+            ctx.st.cashReceived = ctx.targetAmount;
+          }
+          if (ctx.st.payMethod === 'SPLIT') {
+            const sum = ctx.st.splits.reduce((a, r) => a + r.valor, 0);
+            if (sum <= 0 && ctx.targetAmount > 0) syncTarget(ctx.st, ctx.targetAmount);
+          }
+          ctx.rerender();
+          return;
+        }
+
+        const quickBtn = ev.target.closest('[data-quick-cash]');
+        if (quickBtn) {
+          ctx.st.cashReceived = Number(quickBtn.getAttribute('data-quick-cash'));
+          ctx.rerender();
+          return;
+        }
+
+        const parcBtn = ev.target.closest('[data-parc]');
+        if (parcBtn) {
+          ctx.st.creditParcelado = parcBtn.getAttribute('data-parc') === '1';
+          ctx.rerender();
+          return;
+        }
+
+        const splitParc = ev.target.closest('[data-split-parc]');
+        if (splitParc) {
+          const idx = Number(splitParc.getAttribute('data-split-parc'));
+          if (ctx.st.splits[idx]) ctx.st.splits[idx].parcelado = !ctx.st.splits[idx].parcelado;
+          ctx.rerender();
+          return;
+        }
+
+        if (ev.target.closest('[data-split-add]') && ctx.st.splits.length < 4) {
+          const used = new Set(ctx.st.splits.map((r) => r.meio));
+          const nextMeio = (METHODS.find(([k]) => !used.has(k)) || METHODS[0])[0];
+          const sum = ctx.st.splits.reduce((a, r) => a + r.valor, 0);
+          const rem = Math.max(0, roundMoney(ctx.targetAmount - sum));
+          ctx.st.splits.push(makeSplitRow(nextMeio, rem));
+          ctx.rerender();
+          return;
+        }
+
+        const delSplit = ev.target.closest('[data-split-del]');
+        if (delSplit && ctx.st.splits.length > 2) {
+          ctx.st.splits.splice(Number(delSplit.getAttribute('data-split-del')), 1);
+          ctx.rerender();
+          return;
+        }
+
+        if (ev.target.closest('[data-split-fill]')) {
+          const lastIdx = ctx.st.splits.length - 1;
+          const prevSum = ctx.st.splits.slice(0, lastIdx).reduce((a, r) => a + r.valor, 0);
+          ctx.st.splits[lastIdx].valor = Math.max(0, roundMoney(ctx.targetAmount - prevSum));
+          ctx.rerender();
+        }
+      });
+
+      mount.addEventListener('input', (ev) => {
+        const ctx = mount._pwCtx;
+        if (!ctx || !ev.target) return;
+        const t = ev.target;
+        if (t.id === 'pdv-cash-rec') {
+          ctx.st.cashReceived = Math.max(0, roundMoney(t.value));
+          const trocoEl = mount.querySelector('#pdv-troco-val');
+          if (trocoEl) trocoEl.textContent = formatMoney(Math.max(0, roundMoney(ctx.st.cashReceived - ctx.targetAmount)));
+        } else if (t.hasAttribute('data-split-val')) {
+          const idx = Number(t.getAttribute('data-split-val'));
+          const val = Math.max(0, roundMoney(t.value));
+          if (!ctx.st.splits[idx]) return;
+          ctx.st.splits[idx].valor = val;
+          if (ctx.st.splits.length === 2 && idx === 0) {
+            ctx.st.splits[1].valor = Math.max(0, roundMoney(ctx.targetAmount - val));
+            const secondInp = mount.querySelector('[data-split-val="1"]');
+            if (secondInp && document.activeElement !== secondInp) secondInp.value = fmtInp(ctx.st.splits[1].valor);
+          }
+          const sum = roundMoney(ctx.st.splits.reduce((a, r) => a + Math.max(0, roundMoney(r.valor)), 0));
+          const rem = roundMoney(ctx.targetAmount - sum);
+          const lbl = mount.querySelector('#split-summary-label');
+          if (lbl) lbl.innerHTML = `Alocado: <strong>${formatMoney(sum)}</strong> | ${rem > 0.009 ? `Restante: ${formatMoney(rem)}` : (rem < -0.009 ? `Excedente: ${formatMoney(Math.abs(rem))}` : 'Fechado')}`;
+        } else if (t.hasAttribute('data-split-rec')) {
+          const idx = Number(t.getAttribute('data-split-rec'));
+          if (ctx.st.splits[idx]) ctx.st.splits[idx].recebido = Math.max(0, roundMoney(t.value));
+        }
+      });
+
+      mount.addEventListener('change', (ev) => {
+        const ctx = mount._pwCtx;
+        if (!ctx || !ev.target) return;
+        const t = ev.target;
+        if (t.hasAttribute('data-split-meio')) {
+          const idx = Number(t.getAttribute('data-split-meio'));
+          if (ctx.st.splits[idx]) ctx.st.splits[idx].meio = t.value;
+          ctx.rerender();
+        } else if (t.hasAttribute('data-split-val')) {
+          ctx.rerender();
+        }
       });
     }
 
-    mount.querySelector('#pdv-cash-rec')?.addEventListener('input', (e) => {
-      st.cashReceived = Number(e.target.value || 0);
-      const t = Math.max(0, roundMoney(st.cashReceived - targetAmount));
-      const trocoEl = mount.querySelector('#pdv-troco-val');
-      if (trocoEl) trocoEl.textContent = formatMoney(t);
-    });
-
-    for (const b of mount.querySelectorAll('[data-quick-cash]')) {
-      b.addEventListener('click', () => {
-        st.cashReceived = Number(b.getAttribute('data-quick-cash'));
-        rerender();
-      });
-    }
-
-    for (const b of mount.querySelectorAll('[data-parc]')) {
-      b.addEventListener('click', () => {
-        st.creditParcelado = b.getAttribute('data-parc') === '1';
-        rerender();
-      });
-    }
-
-    mount.querySelector('#split-m1')?.addEventListener('change', (e) => { st.splitMethod1 = e.target.value; rerender(); });
-    mount.querySelector('#split-m2')?.addEventListener('change', (e) => { st.splitMethod2 = e.target.value; rerender(); });
-    mount.querySelector('#split-v1')?.addEventListener('input', (e) => { st.splitAmount1 = Number(e.target.value || 0); });
-    mount.querySelector('#split-v1')?.addEventListener('blur', () => rerender());
-
-    const usesPix = st.payMethod === 'PIX' || (st.payMethod === 'SPLIT' && (st.splitMethod1 === 'PIX' || st.splitMethod2 === 'PIX'));
-    if (usesPix && targetAmount > 0) {
+    const pixAmount = getPixAmountForState(st, targetAmount);
+    if (pixAmount > 0) {
       const seq = ++st.pixFetchSeq;
-      global.CTI_API.get(`/api/cash/pix-qr?amount=${encodeURIComponent(targetAmount)}&txid=${encodeURIComponent(txid || 'PDV')}`)
+      global.CTI_API.get(`/api/cash/pix-qr?amount=${encodeURIComponent(pixAmount)}&txid=${encodeURIComponent(txid || 'PDV')}`)
         .then((res) => {
           if (seq !== st.pixFetchSeq) return;
           st.pixInfo = res;
           const qrSlot = mount.querySelector('#pdv-pix-slot');
-          if (qrSlot) {
-            qrSlot.innerHTML = renderPixBlock(st.pixInfo);
-            bindCopyButton(mount, st);
-          }
+          if (qrSlot) qrSlot.innerHTML = renderPixBlock(st.pixInfo);
         })
         .catch(() => {});
     }
@@ -205,6 +317,7 @@
 
   global.CTI_PAYMENT_WIDGET = {
     createState,
+    syncTarget,
     buildPayload,
     renderHtml,
     bindAndRefresh

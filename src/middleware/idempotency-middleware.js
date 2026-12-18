@@ -47,7 +47,7 @@ function createIdempotencyMiddleware(options = {}) {
 
     const origJson = res.json.bind(res);
     res.json = function wrappedJson(payload) {
-      if (res.statusCode >= 200 && res.statusCode < 500) {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
         store.set(cacheKey, {
           pending: false,
           statusCode: res.statusCode,

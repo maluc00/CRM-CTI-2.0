@@ -80,7 +80,7 @@ function createSyncHub(httpServer, options = {}) {
       timestamp: new Date().toISOString()
     });
 
-    broadcast('sync:clients', { connectedClients: clients.size }, clientId);
+    broadcast('sync:clients', { connectedClients: clients.size, action: 'join', remoteIp: socket.remoteIp }, clientId);
 
     socket.on('message', (rawBuffer) => {
       try {
@@ -96,7 +96,7 @@ function createSyncHub(httpServer, options = {}) {
 
     socket.on('close', () => {
       clients.delete(socket);
-      broadcast('sync:clients', { connectedClients: clients.size }, clientId);
+      broadcast('sync:clients', { connectedClients: clients.size, action: 'leave', remoteIp: socket.remoteIp }, clientId);
     });
   });
 

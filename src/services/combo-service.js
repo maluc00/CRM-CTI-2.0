@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { cleanDisplayText, canonicalKey } = require('../utils/text-canonical');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getFullSettings } = require('./settings-service');
 
@@ -97,11 +98,23 @@ function saveCombo(db, payload, comboId, helpers, actor = {}) {
     throw err;
   }
 
-  const nome = String(payload.nome ?? existing?.nome ?? '').trim();
+  const nome = cleanDisplayText(payload.nome ?? existing?.nome ?? '', 120);
   if (nome.length < 2) throw new ValidationError('Nome do combo deve ter ao menos 2 caracteres.');
-  const abreviacao = String(payload.abreviacao ?? existing?.abreviacao ?? nome).trim().slice(0, 48);
+  const abreviacao = cleanDisplayText(payload.abreviacao ?? existing?.abreviacao ?? nome, 48);
   const dominio = String(payload.dominio || existing?.dominio || (settings.operation_mode === 'CUTLERY_ONLY' ? 'CUTELARIA' : 'OPTICA')).toUpperCase();
   assertDomainAllowed(settings.operation_mode, dominio);
+
+  const dupKey = canonicalKey(nome);
+  const dupCombo = db
+    .prepare('SELECT id, nome FROM combos WHERE ativo = 1')
+    .all()
+    .find((c) => (!existing || c.id !== existing.id) && canonicalKey(c.nome) === dupKey);
+  if (dupCombo) {
+    const err = new Error('Ja existe um combo ativo com este mesmo nome (com ou sem acento).');
+    err.statusCode = 409;
+    err.code = 'COMBO_DUPLICADO';
+    throw err;
+  }
 
   const precoCombo = roundMoney(payload.preco_combo ?? existing?.preco_combo ?? 0);
   if (precoCombo < 0) throw new ValidationError('Preco do combo nao pode ser negativo.');

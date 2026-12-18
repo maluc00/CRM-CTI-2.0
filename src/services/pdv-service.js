@@ -4,7 +4,7 @@ const { roundMoney } = require('../utils/money');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getFullSettings } = require('./settings-service');
 const { ensureWalkInClient } = require('./clients-service');
-const { getOrderById } = require('./os-service');
+const { getOrderById, computeTotals } = require('./os-service');
 const { refreshClientTotals } = require('./os-fsm');
 const {
   VALID_PAY_METHODS,
@@ -34,10 +34,11 @@ function listPendingOrdersForPdv(db, { search = '', dominio = '', limit = 30 } =
   }
   if (q) {
     const like = `%${q}%`;
+    const digits = q.replace(/\D/g, '');
     where.push(
       '(unaccent(o.codigo_os) LIKE unaccent(?) OR unaccent(c.nome) LIKE unaccent(?) OR c.telefone_e164 LIKE ? OR unaccent(COALESCE(o.marca_modelo, \'\')) LIKE unaccent(?))'
     );
-    params.push(like, like, like, like);
+    params.push(like, like, digits ? `%${digits}%` : like, like);
   }
 
   const rows = db.prepare(
@@ -132,37 +133,81 @@ function payOrderFromPdv(db, osId, payload = {}, actor = {}) {
     throw new ValidationError('Nao e possivel receber pagamento de OS cancelada.');
   }
 
-  const saldoAtual = roundMoney(os.saldo_devedor);
-  if (saldoAtual <= 0.009) {
+  const hasDiscountPatch = payload.desconto_tipo !== undefined
+    || payload.desconto_valor !== undefined
+    || payload.eh_cortesia !== undefined;
+  const rawPayments = Array.isArray(payload.pagamentos) ? payload.pagamentos : [];
+
+  let effectiveTotal = roundMoney(os.valor_total);
+  let effectiveSaldo = roundMoney(os.saldo_devedor);
+  let nextTotals = null;
+
+  if (hasDiscountPatch) {
+    const items = db.prepare('SELECT valor_total FROM os_itens WHERE os_id = ? AND ativo = 1').all(os.id);
+    const merged = {
+      coleta_entrega: Number(os.coleta_entrega) === 1 || Number(os.taxa_entrega) > 0,
+      taxa_entrega: os.taxa_entrega,
+      desconto_tipo: payload.desconto_tipo !== undefined ? payload.desconto_tipo : os.desconto_tipo,
+      desconto_valor: payload.desconto_valor !== undefined ? payload.desconto_valor : os.desconto_valor,
+      eh_cortesia: payload.eh_cortesia !== undefined ? payload.eh_cortesia : os.eh_cortesia
+    };
+    nextTotals = computeTotals(items, merged);
+    if (nextTotals.valorTotal + 0.009 < roundMoney(os.valor_pago)) {
+      throw new ValidationError('Novo valor com desconto nao pode ser menor que o valor ja pago. Registre estorno antes.');
+    }
+    effectiveTotal = nextTotals.valorTotal;
+    effectiveSaldo = roundMoney(Math.max(0, effectiveTotal - roundMoney(os.valor_pago)));
+  } else if (effectiveSaldo <= 0.009) {
     throw new ValidationError(`${os.codigo_os} ja esta totalmente quitada.`);
   }
 
-  const { applied, totalAplicado, trocoTotal } = validateAndNormalizePayments(payload.pagamentos, saldoAtual, false);
+  let applied = [];
+  let totalAplicado = 0;
+  let trocoTotal = 0;
+  if (rawPayments.length > 0) {
+    if (effectiveSaldo <= 0.009) {
+      throw new ValidationError(`${os.codigo_os} nao possui saldo pendente apos o desconto/cortesia.`);
+    }
+    ({ applied, totalAplicado, trocoTotal } = validateAndNormalizePayments(rawPayments, effectiveSaldo, false));
+  } else if (!hasDiscountPatch) {
+    throw new ValidationError('Informe ao menos uma forma de pagamento.');
+  }
+
   let stockAlerts = [];
   let ledgerIds = [];
   let entregueAgora = false;
 
   db.transaction(() => {
     const nowSql = db.prepare("SELECT datetime('now', 'localtime') AS ts").get().ts;
-    const totalUnits = Number(
-      db.prepare('SELECT COALESCE(SUM(quantidade), 0) AS q FROM os_itens WHERE os_id = ? AND ativo = 1').get(os.id).q || 0
-    );
+    if (nextTotals) {
+      db.prepare(
+        `UPDATE ordens_servico
+         SET subtotal = ROUND(?, 2), desconto_tipo = ?, desconto_valor = ROUND(?, 2),
+             eh_cortesia = ?, valor_total = ROUND(?, 2), saldo_devedor = ROUND(?, 2)
+         WHERE id = ?`
+      ).run(nextTotals.subtotal, nextTotals.descTipo, nextTotals.descInput, nextTotals.ehCortesia, effectiveTotal, effectiveSaldo, os.id);
+    }
 
-    const payRes = recordOrderPayments(db, {
-      osId: os.id,
-      codigoOs: os.codigo_os,
-      dominio: os.dominio,
-      payments: applied,
-      ehCortesia: 0,
-      paCount: Number(os.valor_pago || 0) === 0 ? 1 : 0,
-      serviceUnitsCount: Number(os.valor_pago || 0) === 0 ? Math.round(totalUnits) : 0,
-      taxaEntrega: Number(os.valor_pago || 0) === 0 ? roundMoney(os.taxa_entrega || 0) : 0,
-      actor
-    });
-    ledgerIds = payRes.ledgerIds;
+    if (applied.length > 0 && totalAplicado > 0) {
+      const totalUnits = Number(
+        db.prepare('SELECT COALESCE(SUM(quantidade), 0) AS q FROM os_itens WHERE os_id = ? AND ativo = 1').get(os.id).q || 0
+      );
+      const payRes = recordOrderPayments(db, {
+        osId: os.id,
+        codigoOs: os.codigo_os,
+        dominio: os.dominio,
+        payments: applied,
+        ehCortesia: 0,
+        paCount: Number(os.valor_pago || 0) === 0 ? 1 : 0,
+        serviceUnitsCount: Number(os.valor_pago || 0) === 0 ? Math.round(totalUnits) : 0,
+        taxaEntrega: Number(os.valor_pago || 0) === 0 ? roundMoney(os.taxa_entrega || 0) : 0,
+        actor
+      });
+      ledgerIds = payRes.ledgerIds;
+    }
 
-    const novoPago = Math.min(roundMoney(os.valor_total), roundMoney(roundMoney(os.valor_pago) + totalAplicado));
-    const novoSaldo = Math.max(0, roundMoney(roundMoney(os.valor_total) - novoPago));
+    const novoPago = Math.min(effectiveTotal, roundMoney(roundMoney(os.valor_pago) + totalAplicado));
+    const novoSaldo = Math.max(0, roundMoney(effectiveTotal - novoPago));
 
     if (payload.entregar_agora && novoSaldo <= 0.009 && os.status !== 'ENTREGUE') {
       stockAlerts = deductOrderBomAndProducts(db, os.id, actor).stockAlerts || [];
@@ -193,7 +238,7 @@ function payOrderFromPdv(db, osId, payload = {}, actor = {}) {
       acao: 'BAIXA_PENDENCIA_OS',
       entidade: 'ordens_servico',
       entidadeId: os.id,
-      resumo: `Baixa PDV ${os.codigo_os}: R$ ${totalAplicado.toFixed(2)} (saldo R$ ${novoSaldo.toFixed(2)}${entregueAgora ? ', entregue' : ''})`,
+      resumo: `Financeiro OS ${os.codigo_os}: recebido R$ ${totalAplicado.toFixed(2)} | total R$ ${effectiveTotal.toFixed(2)} (saldo R$ ${novoSaldo.toFixed(2)}${entregueAgora ? ', entregue' : ''})`,
       ipOrigem: actor.ipOrigem || '127.0.0.1'
     });
   })();

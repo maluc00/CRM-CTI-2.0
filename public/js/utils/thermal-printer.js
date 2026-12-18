@@ -30,7 +30,7 @@
     ModalManager.open({
       size: 'md',
       title: `Comprovante ${currentPayload.codigo_os}`,
-      subtitle: 'Layout adaptativo automatico conforme tamanho de papel',
+      subtitle: 'Layout adaptativo automático conforme tamanho de papel',
       bodyHtml: `
         <div class="module-actions" style="justify-content:space-between;">
           <div class="segmented" id="print-paper-tabs">
@@ -43,6 +43,9 @@
         <div id="print-preview-stage"></div>
       `,
       footerHtml: `
+        <button type="button" class="btn" data-prn-wpp>
+          <span class="icon">${icon('send')}</span><span>Comprovante PNG</span>
+        </button>
         <button type="button" class="btn" data-prn-direct>
           <span class="icon">${icon('bolt')}</span><span>Enviar Direto (ESC/POS)</span>
         </button>
@@ -82,8 +85,11 @@
           });
         }
 
+        win.querySelector('[data-prn-wpp]')?.addEventListener('click', () => global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(osId));
         win.querySelector('[data-prn-browser]').addEventListener('click', () => triggerBrowserPrint(currentPayload));
-        win.querySelector('[data-prn-direct]').addEventListener('click', async () => {
+        const directBtn = win.querySelector('[data-prn-direct]');
+        directBtn.addEventListener('click', async () => {
+          directBtn.disabled = true;
           try {
             const res = await global.CTI_API.post(`/api/printer/os/${osId}/print`, {
               paper_width: currentPayload.paper_width
@@ -91,11 +97,13 @@
             if (res.printed_direct) {
               Toast.show(`Enviado direto para impressora (${res.driver_used}).`, 'ok');
             } else {
-              Toast.show(res.fallback_reason || 'Impressora direta nao configurada; usando navegador.', 'info');
+              Toast.show(res.fallback_reason || 'Impressora direta não configurada; usando navegador.', 'info');
               triggerBrowserPrint(res.payload);
             }
           } catch (err) {
             Toast.show(err.message, 'danger');
+          } finally {
+            directBtn.disabled = false;
           }
         });
 
@@ -114,7 +122,7 @@
       }
       const res = await global.CTI_API.post(`/api/printer/os/${osId}/print`, opts);
       if (res.printed_direct) {
-        Toast.show(`Enviado direto para impressora termica (${res.driver_used}).`, 'ok');
+        Toast.show(`Enviado direto para impressora térmica (${res.driver_used}).`, 'ok');
         return;
       }
       openPrintPreviewModal(osId, res.payload);
@@ -123,8 +131,77 @@
     }
   }
 
+  function openPrintBlocksEditorModal(currentPrinterCfg = {}, onSaved) {
+    const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
+    const b = currentPrinterCfg.blocks || {};
+
+    ModalManager.open({
+      size: 'sm',
+      title: 'Personalizar Blocos do Recibo',
+      subtitle: 'Ligue ou desligue seções exibidas na impressão térmica e A4',
+      guardDirty: true,
+      bodyHtml: `
+        <div class="auth-form">
+          <div class="list-card-top">
+            <span>Exibir slogan abaixo da marca</span>
+            <label class="switch"><input type="checkbox" id="blk-slogan" ${b.show_slogan !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+          </div>
+          <div class="list-card-top">
+            <span>Dados da peça (marca, material, medida)</span>
+            <label class="switch"><input type="checkbox" id="blk-piece" ${b.show_piece_info !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+          </div>
+          <div class="list-card-top">
+            <span>Exibir localizador / gaveta</span>
+            <label class="switch"><input type="checkbox" id="blk-loc" ${b.show_locator !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+          </div>
+          <div class="list-card-top">
+            <span>Termo de risco em lentes frágeis</span>
+            <label class="switch"><input type="checkbox" id="blk-risk" ${b.show_lens_risk !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+          </div>
+          <div class="list-card-top">
+            <span>Canhoto do cliente com picote</span>
+            <label class="switch"><input type="checkbox" id="blk-stub" ${b.show_client_stub !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="blk-footer">Texto de rodapé / garantia no canhoto</label>
+            <input id="blk-footer" class="form-control" type="text" maxlength="120" value="${escapeHtml(b.footer_note || 'Garantia técnica de 90 dias no serviço.')}" />
+          </div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="btn" data-blk-cancel>Cancelar</button><button type="button" class="btn btn-accent" data-blk-save>Salvar Layout</button>`,
+      onMount: (win, ctrl) => {
+        const saveBtn = win.querySelector('[data-blk-save]');
+        win.querySelector('[data-blk-cancel]').addEventListener('click', () => ModalManager.closeTop());
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true;
+          const nextBlocks = {
+            show_slogan: win.querySelector('#blk-slogan').checked,
+            show_piece_info: win.querySelector('#blk-piece').checked,
+            show_locator: win.querySelector('#blk-loc').checked,
+            show_lens_risk: win.querySelector('#blk-risk').checked,
+            show_client_stub: win.querySelector('#blk-stub').checked,
+            footer_note: win.querySelector('#blk-footer').value.trim() || 'Garantia técnica de 90 dias no serviço.'
+          };
+          const nextPrinter = { ...currentPrinterCfg, blocks: nextBlocks };
+          try {
+            const res = await global.CTI_API.put('/api/system/settings', { printer_config: nextPrinter });
+            global.CTI_STATE.setState({ settings: res.settings });
+            ctrl.markClean();
+            ctrl.close();
+            Toast.show('Blocos de impressão atualizados.', 'ok');
+            if (onSaved) onSaved(nextPrinter);
+          } catch (err) {
+            Toast.show(err.message, 'danger');
+            saveBtn.disabled = false;
+          }
+        });
+      }
+    });
+  }
+
   global.CTI_PRINTER = {
     printOrderById,
-    openPrintPreviewModal
+    openPrintPreviewModal,
+    openPrintBlocksEditorModal
   };
 })(window);

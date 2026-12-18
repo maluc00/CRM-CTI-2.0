@@ -1,25 +1,35 @@
 (function attachGestaoConfigViews(global) {
   'use strict';
 
+  function pDecimal(v) {
+    if (global.CTI_FMT) return global.CTI_FMT.parseMoney(v);
+    const n = Number(String(v ?? '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function fmtPctInput(v) {
+    return Number(v || 0).toFixed(2).replace('.', ',');
+  }
+
+  function fmtBytes(bytes) {
+    const val = Number(bytes || 0);
+    if (val < 1024) return `${val} B`;
+    if (val < 1024 * 1024) return `${(val / 1024).toFixed(1).replace('.', ',')} KB`;
+    return `${(val / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+  }
+
+  function fmtDateTime(v) {
+    return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(v) : String(v || '-');
+  }
+
   async function renderRedeLan(container, opts = {}) {
     const { escapeHtml, Toast } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
-    container.innerHTML = `<div class="card card-pad"><p class="form-hint">Carregando configuracao de rede local...</p></div>`;
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando configuração de rede local...');
 
     try {
       const info = await global.CTI_API.get('/api/system/lan');
-      const headerHtml = opts.embedded
-        ? `<div class="settings-subbar"><h2 class="settings-subbar-title">Servidor Local & Acesso no Celular</h2><span class="badge ${info.lanEnabled ? 'badge-ok' : 'badge-warn'}">${info.lanEnabled ? 'Wi-Fi Ativo' : 'Somente este PC'}</span></div>`
-        : `
-          <div class="module-header">
-            <div>
-              <p class="eyebrow">Modo Gestao - Rede Local</p>
-              <h1 class="module-title">Servidor Local & Acesso no Celular</h1>
-              <p class="module-subtitle">HTTP plug-and-play na rede Wi-Fi com PIN, filtro RFC1918 e pareamento por QR Code.</p>
-            </div>
-            <span class="badge ${info.lanEnabled ? 'badge-ok' : 'badge-warn'}">${info.lanEnabled ? 'Wi-Fi Ativo' : 'Somente este PC'}</span>
-          </div>
-        `;
+      const headerHtml = `<div class="settings-subbar"><h2 class="settings-subbar-title">Servidor Local & Acesso no Celular</h2><span class="badge ${info.lanEnabled ? 'badge-ok' : 'badge-warn'}">${info.lanEnabled ? 'Wi-Fi Ativo' : 'Somente este PC'}</span></div>`;
       container.innerHTML = `
         ${headerHtml}
 
@@ -39,7 +49,7 @@
               <div class="list-card-top">
                 <div>
                   <strong>Exigir PIN de Rede para dispositivos externos</strong>
-                  <p class="form-hint">Bloqueia por 5 minutos apos 5 tentativas erradas.</p>
+                  <p class="form-hint">Bloqueia por 5 minutos após 5 tentativas erradas.</p>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="lan-pin-chk" ${info.pinEnabled ? 'checked' : ''} />
@@ -48,12 +58,12 @@
               </div>
               <div class="form-group">
                 <label class="form-label" for="lan-port-input">Porta HTTP do servidor</label>
-                <input id="lan-port-input" class="form-control mono" type="number" min="1024" max="65535" value="${escapeHtml(info.configuredPort || info.port)}" />
+                <input id="lan-port-input" class="form-control mono" type="text" inputmode="numeric" data-mask="digits" maxlength="5" value="${escapeHtml(info.configuredPort || info.port)}" />
               </div>
               <div class="form-group">
                 <label class="form-label" for="lan-ip-select">Interface / IP preferencial</label>
                 <select id="lan-ip-select" class="form-select mono">
-                  <option value="">Automatico (${escapeHtml(info.primaryIp)})</option>
+                  <option value="">Automático (${escapeHtml(info.primaryIp)})</option>
                   ${(info.interfaces || []).map((i) => `
                     <option value="${escapeHtml(i.address)}" ${info.preferredIp === i.address ? 'selected' : ''}>
                       ${escapeHtml(i.address)} - ${escapeHtml(i.interface)}
@@ -62,18 +72,18 @@
                 </select>
               </div>
               <div class="form-group">
-                <label class="form-label" for="lan-custom-pin">Alterar PIN de Rede (opcional, 4 a 6 digitos)</label>
-                <input id="lan-custom-pin" class="form-control mono" type="text" inputmode="numeric" maxlength="6" placeholder="Atual: ${escapeHtml(info.pinCode || 'oculto')}" />
+                <label class="form-label" for="lan-custom-pin">Alterar PIN de Rede (opcional, 4 a 6 dígitos)</label>
+                <input id="lan-custom-pin" class="form-control mono" type="text" inputmode="numeric" data-mask="digits" maxlength="6" placeholder="Atual: ${escapeHtml(info.pinCode || 'oculto')}" />
               </div>
               <div class="module-actions">
-                <button type="submit" class="btn btn-accent">Salvar Configuracao de Rede</button>
+                <button type="submit" class="btn btn-accent" id="btn-save-lan">Salvar Configuração de Rede</button>
                 <button type="button" class="btn" id="btn-regen-lan-pin">Gerar Novo PIN</button>
               </div>
             </form>
           </div>
 
           <div class="card card-pad" style="display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center;">
-            <p class="eyebrow">Pareamento Rapido</p>
+            <p class="eyebrow">Pareamento Rápido</p>
             <div class="qr-box">${info.qrSvg || ''}</div>
             <div>
               <p class="mono"><strong>${escapeHtml(info.baseUrl)}</strong></p>
@@ -88,49 +98,75 @@
 
       container.querySelector('#form-lan-cfg').addEventListener('submit', async (ev) => {
         ev.preventDefault();
+        const portVal = Number(container.querySelector('#lan-port-input').value);
+        if (!Number.isInteger(portVal) || portVal < 1024 || portVal > 65535) {
+          Toast.show('Informe uma porta HTTP válida entre 1024 e 65535.', 'warning');
+          return;
+        }
+        const customPin = container.querySelector('#lan-custom-pin').value.trim();
+        if (customPin && !/^\d{4,6}$/.test(customPin)) {
+          Toast.show('O PIN de Rede deve ter entre 4 e 6 dígitos numéricos.', 'warning');
+          return;
+        }
+        const saveBtn = container.querySelector('#btn-save-lan');
+        const origLabel = saveBtn.textContent;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Salvando...';
         try {
           const payload = {
             lan_enabled: container.querySelector('#lan-enabled-chk').checked,
             pin_enabled: container.querySelector('#lan-pin-chk').checked,
-            server_port: Number(container.querySelector('#lan-port-input').value),
+            server_port: portVal,
             preferred_ip: container.querySelector('#lan-ip-select').value
           };
-          const customPin = container.querySelector('#lan-custom-pin').value.trim();
           if (customPin) payload.custom_pin = customPin;
           const res = await global.CTI_API.put('/api/system/lan', payload);
-          Toast.show(res.restart_required ? 'Salvo. Reinicie o servidor para aplicar nova porta/bind.' : 'Configuracao LAN atualizada.', 'ok');
+          Toast.show(res.restart_required ? 'Salvo. Reinicie o servidor para aplicar nova porta/bind.' : 'Configuração LAN atualizada.', 'ok');
           renderRedeLan(container, opts);
         } catch (err) {
           Toast.show(err.message, 'danger');
+          saveBtn.disabled = false;
+          saveBtn.textContent = origLabel;
         }
       });
 
-      container.querySelector('#btn-regen-lan-pin').addEventListener('click', async () => {
-        try {
-          await global.CTI_API.put('/api/system/lan', { regenerate: true });
-          Toast.show('Novo PIN gerado. Dispositivos antigos precisarao revalidar.', 'ok');
-          renderRedeLan(container, opts);
-        } catch (err) {
-          Toast.show(err.message, 'danger');
-        }
+    const regenBtn = container.querySelector('#btn-regen-lan-pin');
+    regenBtn.addEventListener('click', async () => {
+      const ok = await global.CTI_UI.ActionDialog.confirm({
+        title: 'Gerar Novo PIN LAN?',
+        message: 'Todos os celulares conectados na rede Wi-Fi serão desconectados e precisarão ler o novo QR Code.',
+        confirmLabel: 'Gerar Novo PIN',
+        danger: true
       });
+      if (!ok) return;
+      regenBtn.disabled = true;
+      try {
+        await global.CTI_API.put('/api/system/lan', { regenerate: true });
+        Toast.show('Novo PIN gerado. Dispositivos antigos precisarão revalidar.', 'ok');
+        renderRedeLan(container, opts);
+      } catch (err) {
+        Toast.show(err.message, 'danger');
+        regenBtn.disabled = false;
+      }
+    });
 
       container.querySelector('#btn-copy-lan-url').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(info.lanUrl || info.baseUrl);
-          Toast.show('Link copiado para a area de transferencia.', 'ok');
+          Toast.show('Link copiado para a área de transferência.', 'ok');
         } catch (_err) {
           Toast.show(info.lanUrl || info.baseUrl, 'info');
         }
       });
     } catch (err) {
+      const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }
 
   async function renderAjustes(container, ctx, opts = {}) {
     const { escapeHtml, Toast } = global.CTI_UI;
-    container.innerHTML = `<div class="card card-pad"><p class="form-hint">Carregando ajustes do sistema...</p></div>`;
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando ajustes do sistema...');
 
     try {
       const res = await global.CTI_API.get('/api/system/settings');
@@ -138,33 +174,24 @@
       const printer = s.printer_config || {};
       const fees = s.card_fees || {};
       const aiCfg = s.ia_local_config || { enabled: false, provider: 'ollama', endpoint: 'http://localhost:11434', model: '' };
+      const sw = s.switches || {};
+
       const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
-
       container.innerHTML = `
-        ${opts.embedded ? '' : `
-          <div class="module-header">
-            <div>
-              <p class="eyebrow">Modo Gestao - Configuracoes</p>
-              <h1 class="module-title">Dominio, Aparencia & Impressora Termica</h1>
-              <p class="module-subtitle">Personalize o modo da oficina, temas WCAG, marca e largura da bobina termica.</p>
-            </div>
-          </div>
-        `}
-
         <form id="form-ajustes-crm" class="settings-grid">
           <section class="card card-pad auth-form">
-            <h2 class="modal-title">Dominio & Equipe</h2>
+            <h2 class="modal-title">Domínio & Equipe</h2>
             <div class="form-group">
               <label class="form-label" for="cfg-op-mode">Escopo da Oficina</label>
               <select id="cfg-op-mode" class="form-select">
-                <option value="OPTICAL_ONLY" ${s.operation_mode === 'OPTICAL_ONLY' ? 'selected' : ''}>Somente Optica (sem peso de cutelaria)</option>
-                <option value="HYBRID" ${s.operation_mode === 'HYBRID' ? 'selected' : ''}>Hibrido (Optica + Afiacao/Cutelaria)</option>
-                <option value="CUTLERY_ONLY" ${s.operation_mode === 'CUTLERY_ONLY' ? 'selected' : ''}>Somente Cutelaria / Afiacao</option>
+                <option value="OPTICAL_ONLY" ${s.operation_mode === 'OPTICAL_ONLY' ? 'selected' : ''}>Somente Óptica (sem peso de cutelaria)</option>
+                <option value="HYBRID" ${s.operation_mode === 'HYBRID' ? 'selected' : ''}>Híbrido (Óptica + Afiação/Cutelaria)</option>
+                <option value="CUTLERY_ONLY" ${s.operation_mode === 'CUTLERY_ONLY' ? 'selected' : ''}>Somente Cutelaria / Afiação</option>
               </select>
             </div>
             <div class="list-card-top">
               <div>
-                <strong>Modo Parceiros & Comissoes</strong>
+                <strong>Modo Parceiros & Comissões</strong>
                 <p class="form-hint">Desligado no modo Solo para simplificar o dia a dia.</p>
               </div>
               <label class="switch">
@@ -177,7 +204,7 @@
               <input id="cfg-brand-name" class="form-control" type="text" value="${escapeHtml(s.brand_name || '')}" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="cfg-brand-slogan">Subtitulo / Slogan</label>
+              <label class="form-label" for="cfg-brand-slogan">Subtítulo / Slogan</label>
               <input id="cfg-brand-slogan" class="form-control" type="text" value="${escapeHtml(s.brand_slogan || '')}" />
             </div>
           </section>
@@ -185,7 +212,7 @@
           <section class="card card-pad auth-form">
             <h2 class="modal-title">Tema & Contraste YIQ</h2>
             <div class="form-group">
-              <label class="form-label" for="cfg-theme">Superficie</label>
+              <label class="form-label" for="cfg-theme">Superfície</label>
               <select id="cfg-theme" class="form-select">
                 <option value="warm-atelier" ${s.theme_mode === 'warm-atelier' ? 'selected' : ''}>Warm Atelier (Claro acolhedor)</option>
                 <option value="titanium-dark" ${s.theme_mode === 'titanium-dark' ? 'selected' : ''}>Titanium Dark (Escuro)</option>
@@ -205,13 +232,23 @@
               <label class="form-label" for="cfg-accent">Cor de Destaque (YIQ: <span id="yiq-val" class="mono">${yiqInfo.luminance}</span>)</label>
               <div style="display:flex; gap:10px; align-items:center;">
                 <input id="cfg-accent" type="color" value="${escapeHtml(yiqInfo.hex)}" style="width:54px; height:38px; border:none; background:none; cursor:pointer;" />
-                <span id="yiq-preview" class="badge" style="background:${yiqInfo.hex}; color:${yiqInfo.contrastText}; border-color:${yiqInfo.hex};">Contraste automatico</span>
+                <span id="yiq-preview" class="badge" style="background:${yiqInfo.hex}; color:${yiqInfo.contrastText}; border-color:${yiqInfo.hex};">Contraste automático</span>
               </div>
+            </div>
+            <p class="eyebrow" style="margin-top:6px;">Alertas Sonoros (Sound Design)</p>
+            <div class="list-card-top">
+              <div><strong>Sons de Bancada, Caixa e Rede LAN</strong><p class="form-hint">Sinais sutis via Web Audio (offline).</p></div>
+              <label class="switch"><input type="checkbox" id="cfg-sound-enabled" ${global.CTI_AUDIO?.isEnabled() !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
+            </div>
+            <div class="module-actions" style="gap:6px; flex-wrap:wrap;">
+              <button type="button" class="chip-btn" data-test-sound="lan">Testar LAN</button>
+              <button type="button" class="chip-btn" data-test-sound="ready">Testar OS Pronta</button>
+              <button type="button" class="chip-btn" data-test-sound="cash">Testar Caixa</button>
             </div>
           </section>
 
           <section class="card card-pad auth-form">
-            <h2 class="modal-title">Impressora Termica Adaptativa</h2>
+            <h2 class="modal-title">Impressora Térmica Adaptativa</h2>
             <div class="form-group">
               <label class="form-label" for="cfg-paper">Tamanho da Bobina / Papel</label>
               <select id="cfg-paper" class="form-select">
@@ -223,11 +260,11 @@
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label" for="cfg-driver">Modo de Saida Direta</label>
+              <label class="form-label" for="cfg-driver">Modo de Saída Direta</label>
               <select id="cfg-driver" class="form-select">
-                <option value="BROWSER" ${printer.driver === 'BROWSER' ? 'selected' : ''}>Navegador (Preview / PDF / Padrao)</option>
-                <option value="TCP_9100" ${printer.driver === 'TCP_9100' ? 'selected' : ''}>Rede / Wi-Fi TCP 9100 (Direto sem dialogo)</option>
-                <option value="USB_WINDOWS" ${printer.driver === 'USB_WINDOWS' ? 'selected' : ''}>USB Windows Spooler RAW (Direto sem dialogo)</option>
+                <option value="BROWSER" ${printer.driver === 'BROWSER' ? 'selected' : ''}>Navegador (Preview / PDF / Padrão)</option>
+                <option value="TCP_9100" ${printer.driver === 'TCP_9100' ? 'selected' : ''}>Rede / Wi-Fi TCP 9100 (Direto sem diálogo)</option>
+                <option value="USB_WINDOWS" ${printer.driver === 'USB_WINDOWS' ? 'selected' : ''}>USB Windows Spooler RAW (Direto sem diálogo)</option>
               </select>
             </div>
             <div class="grid-2">
@@ -237,30 +274,42 @@
               </div>
               <div class="form-group">
                 <label class="form-label" for="cfg-tcp-port">Porta TCP</label>
-                <input id="cfg-tcp-port" class="form-control mono" type="number" value="${escapeHtml(printer.tcp_port || 9100)}" />
+                <input id="cfg-tcp-port" class="form-control mono" type="text" inputmode="numeric" data-mask="digits" maxlength="5" value="${escapeHtml(printer.tcp_port || 9100)}" />
               </div>
+            </div>
+            <div class="form-group">
+              <div class="list-card-top">
+                <label class="form-label" for="cfg-usb-printer">Impressora USB Windows (Spooler RAW)</label>
+                <button type="button" class="chip-btn" id="btn-detect-usb">Detectar Impressoras</button>
+              </div>
+              <input id="cfg-usb-printer" class="form-control mono" type="text" list="cfg-usb-list" placeholder="Ex: EPSON TM-T20 Receipt" value="${escapeHtml(printer.usb_printer_name || '')}" />
+              <datalist id="cfg-usb-list"></datalist>
+              <span id="usb-detect-status" class="form-hint"></span>
+            </div>
+            <div>
+              <button type="button" class="btn btn-sm" id="btn-printer-blocks">Personalizar Blocos do Recibo</button>
             </div>
           </section>
 
           <section class="card card-pad auth-form">
             <h2 class="modal-title">PIX & Taxas da Maquininha</h2>
             <div class="form-group">
-              <label class="form-label" for="cfg-pix-key">Chave PIX (CPF, CNPJ, Email, Celular ou EVP)</label>
+              <label class="form-label" for="cfg-pix-key">Chave PIX (CPF, CNPJ, E-mail, Celular ou EVP)</label>
               <input id="cfg-pix-key" class="form-control mono" type="text" placeholder="Ex: 11999999999 ou chave aleatória" value="${escapeHtml(s.pix_key || '')}" />
             </div>
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label" for="cfg-fee-deb">Taxa Debito (%)</label>
-                <input id="cfg-fee-deb" class="form-control mono" type="number" step="0.01" min="0" value="${fees.debito_pct ?? 1.49}" />
+                <label class="form-label" for="cfg-fee-deb">Taxa Débito (%)</label>
+                <input id="cfg-fee-deb" class="form-control mono" type="text" inputmode="decimal" placeholder="1,49" autocomplete="off" value="${fmtPctInput(fees.debito_pct ?? 1.49)}" />
               </div>
               <div class="form-group">
-                <label class="form-label" for="cfg-fee-cred1">Credito 1x (%)</label>
-                <input id="cfg-fee-cred1" class="form-control mono" type="number" step="0.01" min="0" value="${fees.credito_1x_pct ?? 3.19}" />
+                <label class="form-label" for="cfg-fee-cred1">Crédito 1x (%)</label>
+                <input id="cfg-fee-cred1" class="form-control mono" type="text" inputmode="decimal" placeholder="3,19" autocomplete="off" value="${fmtPctInput(fees.credito_1x_pct ?? 3.19)}" />
               </div>
             </div>
             <div class="form-group">
-              <label class="form-label" for="cfg-fee-credp">Credito Parcelado (%)</label>
-              <input id="cfg-fee-credp" class="form-control mono" type="number" step="0.01" min="0" value="${fees.credito_parcelado_pct ?? 4.99}" />
+              <label class="form-label" for="cfg-fee-credp">Crédito Parcelado (%)</label>
+              <input id="cfg-fee-credp" class="form-control mono" type="text" inputmode="decimal" placeholder="4,99" autocomplete="off" value="${fmtPctInput(fees.credito_parcelado_pct ?? 4.99)}" />
             </div>
           </section>
 
@@ -297,7 +346,7 @@
               <input id="cfg-ai-model" class="form-control mono" type="text" placeholder="Ex: llama3.2, qwen2.5" value="${escapeHtml(aiCfg.model || '')}" />
               <span id="ai-detect-status" class="form-hint"></span>
             </div>
-            <button type="submit" class="btn btn-accent">Salvar Todos os Ajustes</button>
+            <button type="submit" class="btn btn-accent" id="btn-save-ajustes">Salvar Todos os Ajustes</button>
           </section>
         </form>
       `;
@@ -312,8 +361,52 @@
         badge.style.color = info.contrastText;
       });
 
-      container.querySelector('#btn-ai-detect')?.addEventListener('click', async () => {
+      container.querySelector('#btn-printer-blocks')?.addEventListener('click', () => {
+        global.CTI_PRINTER.openPrintBlocksEditorModal(printer, () => renderAjustes(container, ctx, opts));
+      });
+
+      container.querySelector('#cfg-sound-enabled')?.addEventListener('change', (ev) => {
+        global.CTI_AUDIO?.setEnabled(ev.target.checked);
+      });
+      for (const sBtn of container.querySelectorAll('[data-test-sound]')) {
+        sBtn.addEventListener('click', () => {
+          if (global.CTI_AUDIO?.isEnabled() === false) { Toast.show('Ative os Alertas Sonoros para ouvir.', 'info'); return; }
+          const k = sBtn.getAttribute('data-test-sound');
+          if (k === 'lan') global.CTI_AUDIO?.playLanJoin();
+          else if (k === 'ready') global.CTI_AUDIO?.playOrderReady();
+          else if (k === 'cash') global.CTI_AUDIO?.playCashIn();
+        });
+      }
+
+      const usbBtn = container.querySelector('#btn-detect-usb');
+      usbBtn?.addEventListener('click', async () => {
+        const stEl = container.querySelector('#usb-detect-status');
+        const listEl = container.querySelector('#cfg-usb-list');
+        usbBtn.disabled = true;
+        stEl.textContent = 'Consultando spooler do Windows...';
+        try {
+          const det = await global.CTI_API.get('/api/printer/windows-printers');
+          const printers = Array.isArray(det.printers) ? det.printers : [];
+          listEl.innerHTML = printers.map((p) => `<option value="${escapeHtml(p)}"></option>`).join('');
+          if (printers.length > 0) {
+            if (!container.querySelector('#cfg-usb-printer').value.trim()) {
+              container.querySelector('#cfg-usb-printer').value = printers[0];
+            }
+            stEl.textContent = `${printers.length} impressora(s) encontrada(s): ${printers.join(', ')}`;
+          } else {
+            stEl.textContent = 'Nenhuma impressora Windows detectada.';
+          }
+        } catch (err) {
+          stEl.textContent = err.message;
+        } finally {
+          usbBtn.disabled = false;
+        }
+      });
+
+      const aiBtn = container.querySelector('#btn-ai-detect');
+      aiBtn?.addEventListener('click', async () => {
         const stEl = container.querySelector('#ai-detect-status');
+        aiBtn.disabled = true;
         stEl.textContent = 'Buscando modelos locais...';
         try {
           const det = await global.CTI_API.post('/api/ai-local/models', {
@@ -328,11 +421,24 @@
           }
         } catch (err) {
           stEl.textContent = err.message;
+        } finally {
+          aiBtn.disabled = false;
         }
       });
 
       container.querySelector('#form-ajustes-crm').addEventListener('submit', async (ev) => {
         ev.preventDefault();
+        const saveBtn = container.querySelector('#btn-save-ajustes');
+        const driver = container.querySelector('#cfg-driver').value;
+        const tcpPort = Number(container.querySelector('#cfg-tcp-port').value || 9100);
+        if (driver === 'TCP_9100' && (!Number.isInteger(tcpPort) || tcpPort < 1 || tcpPort > 65535)) {
+          Toast.show('Informe uma porta TCP válida (1 a 65535).', 'warning');
+          return;
+        }
+        const clampPct = (v) => Math.max(0, Math.min(99, pDecimal(v)));
+        const origLabel = saveBtn.textContent;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Salvando...';
         try {
           const updated = await global.CTI_API.put('/api/system/settings', {
             operation_mode: container.querySelector('#cfg-op-mode').value,
@@ -342,12 +448,13 @@
             theme_mode: container.querySelector('#cfg-theme').value,
             focus_mode: container.querySelector('#cfg-focus').checked,
             accent_color: container.querySelector('#cfg-accent').value,
+            switches: sw,
             pix_key: container.querySelector('#cfg-pix-key').value.trim(),
             card_fees: {
               ...fees,
-              debito_pct: Number(container.querySelector('#cfg-fee-deb').value || 0),
-              credito_1x_pct: Number(container.querySelector('#cfg-fee-cred1').value || 0),
-              credito_parcelado_pct: Number(container.querySelector('#cfg-fee-credp').value || 0)
+              debito_pct: clampPct(container.querySelector('#cfg-fee-deb').value),
+              credito_1x_pct: clampPct(container.querySelector('#cfg-fee-cred1').value),
+              credito_parcelado_pct: clampPct(container.querySelector('#cfg-fee-credp').value)
             },
             ia_local_config: {
               enabled: container.querySelector('#cfg-ai-enabled').checked,
@@ -358,9 +465,10 @@
             printer_config: {
               ...printer,
               paper_width: container.querySelector('#cfg-paper').value,
-              driver: container.querySelector('#cfg-driver').value,
+              driver,
               tcp_host: container.querySelector('#cfg-tcp-host').value.trim(),
-              tcp_port: Number(container.querySelector('#cfg-tcp-port').value || 9100)
+              tcp_port: tcpPort || 9100,
+              usb_printer_name: container.querySelector('#cfg-usb-printer').value.trim()
             }
           });
           global.CTI_THEME.applyThemeSettings(updated.settings);
@@ -369,6 +477,9 @@
           if (ctx && ctx.refreshApp) ctx.refreshApp();
         } catch (err) {
           Toast.show(err.message, 'danger');
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = origLabel;
         }
       });
     } catch (err) {
@@ -378,40 +489,78 @@
 
   async function renderDiagnostico(container, opts = {}) {
     const { escapeHtml } = global.CTI_UI;
-    container.innerHTML = `<div class="card card-pad"><p class="form-hint">Executando Raio-X do SQLite...</p></div>`;
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Executando Raio-X do SQLite...');
     try {
       const rx = await global.CTI_API.get('/api/system/diagnostico/raiox');
-      const headerHtml = opts.embedded
-        ? `
-          <div class="settings-subbar">
-            <h2 class="settings-subbar-title">Diagnostico & Integridade SQLite</h2>
-            <div class="module-actions">
-              <span class="badge ${rx.status === 'OK' ? 'badge-ok' : 'badge-danger'}">PRAGMA: ${escapeHtml(rx.integrity_check)}</span>
-              <button type="button" class="btn btn-sm" id="btn-refresh-raiox">Atualizar Raio-X</button>
-            </div>
-          </div>
-        `
-        : `
-          <div class="module-header">
-            <div>
-              <p class="eyebrow">Modo Gestao - Caixa-Preta</p>
-              <h1 class="module-title">Diagnostico & Integridade</h1>
-              <p class="module-subtitle">Verificacao em tempo real do SQLite, WAL e conexoes ativas.</p>
-            </div>
+      const headerHtml = `
+        <div class="settings-subbar">
+          <h2 class="settings-subbar-title">Diagnóstico & Integridade SQLite</h2>
+          <div class="module-actions">
             <span class="badge ${rx.status === 'OK' ? 'badge-ok' : 'badge-danger'}">PRAGMA: ${escapeHtml(rx.integrity_check)}</span>
+            <button type="button" class="btn btn-sm" id="btn-export-raiox-md">Exportar Markdown (Ctrl+Shift+D)</button>
+            <button type="button" class="btn btn-sm" id="btn-refresh-raiox">Atualizar Raio-X</button>
           </div>
-        `;
+        </div>
+      `;
+      const countEntries = Object.entries(rx.counts || {});
+      const logs = Array.isArray(rx.recent_logs) ? rx.recent_logs : [];
       container.innerHTML = `
         ${headerHtml}
         <section class="kpi-grid">
           <article class="card kpi-card"><span class="eyebrow">Driver</span><strong class="kpi-value mono">${escapeHtml(rx.driver)}</strong></article>
-          <article class="card kpi-card"><span class="eyebrow">Tabelas</span><strong class="kpi-value mono">${rx.table_count}</strong></article>
-          <article class="card kpi-card"><span class="eyebrow">Banco / WAL</span><strong class="kpi-value mono">${rx.storage?.db_bytes || 0} B</strong><span class="kpi-foot">WAL: ${rx.storage?.wal_bytes || 0} B</span></article>
+          <article class="card kpi-card"><span class="eyebrow">Tabelas / Schema</span><strong class="kpi-value mono">${rx.table_count} (v${escapeHtml(rx.schema_version || '1.0.0')})</strong></article>
+          <article class="card kpi-card"><span class="eyebrow">Banco / WAL</span><strong class="kpi-value mono">${fmtBytes(rx.storage?.db_bytes || 0)}</strong><span class="kpi-foot">WAL: ${fmtBytes(rx.storage?.wal_bytes || 0)}</span></article>
           <article class="card kpi-card"><span class="eyebrow">Clientes WS</span><strong class="kpi-value mono">${rx.connected_clients || 0}</strong></article>
         </section>
+        ${countEntries.length > 0 ? `
+          <section class="card card-pad" style="margin-top:16px;">
+            <p class="eyebrow" style="margin-bottom:8px;">Registros por Tabela</p>
+            <div class="chip-grid">
+              ${countEntries.map(([tbl, cnt]) => `<span class="badge mono">${escapeHtml(tbl)}: ${Number(cnt || 0)}</span>`).join('')}
+            </div>
+          </section>
+        ` : ''}
+        <section class="card card-pad" style="margin-top:16px;">
+          <p class="eyebrow" style="margin-bottom:8px;">Caixa-Preta (Últimos Eventos / Erros: ${logs.length})</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Data/Hora</th><th>Nível</th><th>Origem / Módulo</th><th>Código</th><th>Mensagem</th></tr></thead>
+              <tbody>
+                ${logs.map((l) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(fmtDateTime(l.criado_em))}</td>
+                    <td><span class="badge ${l.nivel === 'ERROR' || l.nivel === 'FATAL' ? 'badge-danger' : 'badge-warn'}">${escapeHtml(l.nivel)}</span></td>
+                    <td>${escapeHtml(l.origem)} / ${escapeHtml(l.modulo)}</td>
+                    <td class="mono">${escapeHtml(l.codigo_erro || '-')}</td>
+                    <td>${escapeHtml(l.mensagem)}</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="5" class="form-hint">Nenhum erro ou aviso registrado na Caixa-Preta.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+          <div class="list-cards-mobile">
+            ${logs.map((l) => `
+              <article class="card list-card">
+                <div class="list-card-top">
+                  <span class="mono form-hint">${escapeHtml(fmtDateTime(l.criado_em))}</span>
+                  <span class="badge ${l.nivel === 'ERROR' || l.nivel === 'FATAL' ? 'badge-danger' : 'badge-warn'}">${escapeHtml(l.nivel)}</span>
+                </div>
+                <div class="row-between form-hint">
+                  <strong>${escapeHtml(l.origem)} / ${escapeHtml(l.modulo)}</strong>
+                  <span class="mono">${escapeHtml(l.codigo_erro || '-')}</span>
+                </div>
+                <p class="form-hint">${escapeHtml(l.mensagem)}</p>
+              </article>
+            `).join('') || '<div class="empty-state"><strong>Caixa-Preta limpa</strong><span>Nenhum erro ou aviso registrado recentemente.</span></div>'}
+          </div>
+        </section>
       `;
+      container.querySelector('#btn-export-raiox-md')?.addEventListener('click', () => {
+        global.CTI_TELEMETRY?.openTelemetryModal();
+      });
       container.querySelector('#btn-refresh-raiox')?.addEventListener('click', () => renderDiagnostico(container, opts));
     } catch (err) {
+      const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }

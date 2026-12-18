@@ -8,26 +8,11 @@ const {
   deductOrderBomAndProducts,
   reverseOrderBomAndProducts,
   recordOrderPayments,
-  reverseOrderLedgerOnCancel
+  reverseOrderLedgerOnCancel,
+  refreshClientTotals
 } = require('./os-bom-service');
 
 const VALID_STATUSES = ['FILA', 'BANCADA', 'AGUARDANDO_PECA', 'PRONTO', 'ENTREGUE', 'CANCELADA'];
-
-function refreshClientTotals(db, clientId) {
-  const stats = db.prepare(
-    `SELECT COUNT(*) AS total_os,
-            COALESCE(SUM(valor_pago), 0) AS ltv,
-            MAX(COALESCE(entregue_em, criado_em)) AS ultima
-     FROM ordens_servico
-     WHERE cliente_id = ? AND ativo = 1 AND status != 'CANCELADA'`
-  ).get(Number(clientId));
-
-  db.prepare(
-    `UPDATE clientes
-     SET total_os = ?, ltv_acumulado = ROUND(?, 2), ultima_visita_em = ?
-     WHERE id = ?`
-  ).run(Number(stats?.total_os || 0), roundMoney(stats?.ltv || 0), stats?.ultima || null, Number(clientId));
-}
 
 function transitionOrderStatus(db, osId, payload = {}, actor = {}) {
   const os = db.prepare('SELECT * FROM ordens_servico WHERE id = ? AND ativo = 1').get(Number(osId));

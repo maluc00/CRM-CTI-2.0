@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { cleanDisplayText, canonicalKey } = require('../utils/text-canonical');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getFullSettings } = require('./settings-service');
 const { getDomainFilterForMode } = require('./catalog-lookup-service');
@@ -10,7 +11,8 @@ const VALID_ITEM_TYPES = ['SERVICO', 'PRODUTO', 'INSUMO'];
 const VALID_DOMAINS = ['OPTICA', 'CUTELARIA', 'AMBOS'];
 
 function roundQty(val) {
-  const num = Number(val);
+  const normalized = typeof val === 'string' ? val.trim().replace(',', '.') : val;
+  const num = Number(normalized);
   if (!Number.isFinite(num)) throw new ValidationError('Quantidade invalida.');
   return Math.round((num + Number.EPSILON) * 1000) / 1000;
 }
@@ -210,9 +212,21 @@ function saveCatalogItem(db, payload = {}, itemId = null, actor = {}) {
   const dominio = String(payload.dominio || existing?.dominio || defaultDom).toUpperCase();
   assertDomainAllowed(settings.operation_mode, dominio);
 
-  const nomeTecnico = String(payload.nome_tecnico ?? existing?.nome_tecnico ?? '').trim();
+  const nomeTecnico = cleanDisplayText(payload.nome_tecnico ?? existing?.nome_tecnico ?? '', 120);
   if (nomeTecnico.length < 2) throw new ValidationError('Nome tecnico deve ter ao menos 2 caracteres.');
-  const abreviacao = String(payload.abreviacao_balcao ?? existing?.abreviacao_balcao ?? nomeTecnico).trim().slice(0, 48);
+  const abreviacao = cleanDisplayText(payload.abreviacao_balcao ?? existing?.abreviacao_balcao ?? nomeTecnico, 48);
+
+  const dupKey = canonicalKey(nomeTecnico);
+  const dupRows = db.prepare(
+    'SELECT id, nome_tecnico FROM catalogo_itens WHERE ativo = 1 AND tipo = ? AND dominio = ?'
+  ).all(tipo, dominio);
+  const duplicate = dupRows.find((r) => (!existing || r.id !== existing.id) && canonicalKey(r.nome_tecnico) === dupKey);
+  if (duplicate) {
+    const err = new Error('Ja existe um item ativo no catalogo com este mesmo nome (com ou sem acento).');
+    err.statusCode = 409;
+    err.code = 'ITEM_CATALOGO_DUPLICADO';
+    throw err;
+  }
   const skuRaw = payload.codigo_sku !== undefined ? String(payload.codigo_sku).trim().toUpperCase() : existing?.codigo_sku;
   const codigoSku = skuRaw || generateNextSku(db, tipo, dominio);
 

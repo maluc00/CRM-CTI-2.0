@@ -176,14 +176,16 @@ function reverseOrderBomAndProducts(db, osId, codigoOs, motivo, actor = {}) {
   if (!os || os.bom_baixado === 0) return { skipped: true, reversedCount: 0 };
 
   const drops = db.prepare(
-    `SELECT item_id, quantidade
+    `SELECT item_id, ROUND(SUM(quantidade), 3) AS saldo_os
      FROM estoque_movimentacoes
-     WHERE os_id = ? AND tipo_movimento IN ('BAIXA_BOM', 'VENDA_PDV') AND quantidade < 0`
+     WHERE os_id = ? AND tipo_movimento IN ('BAIXA_BOM', 'VENDA_PDV', 'ESTORNO')
+     GROUP BY item_id
+     HAVING saldo_os < -0.0001`
   ).all(os.id);
 
   let reversedCount = 0;
   for (const mov of drops) {
-    const returnQty = roundQty(Math.abs(Number(mov.quantidade)));
+    const returnQty = roundQty(Math.abs(Number(mov.saldo_os)));
     if (returnQty <= 0) continue;
     const res = applyStockChange(db, {
       itemId: mov.item_id,
@@ -328,9 +330,26 @@ function reverseOrderLedgerOnCancel(db, osId, codigoOs, motivo, actor = {}) {
   return { reversedCount: entries.length };
 }
 
+function refreshClientTotals(db, clientId) {
+  const stats = db.prepare(
+    `SELECT COUNT(*) AS total_os,
+            COALESCE(SUM(valor_pago), 0) AS ltv,
+            MAX(COALESCE(entregue_em, criado_em)) AS ultima
+     FROM ordens_servico
+     WHERE cliente_id = ? AND ativo = 1 AND status != 'CANCELADA'`
+  ).get(Number(clientId));
+
+  db.prepare(
+    `UPDATE clientes
+     SET total_os = ?, ltv_acumulado = ROUND(?, 2), ultima_visita_em = ?
+     WHERE id = ?`
+  ).run(Number(stats?.total_os || 0), roundMoney(stats?.ltv || 0), stats?.ultima || null, Number(clientId));
+}
+
 module.exports = {
   VALID_PAY_METHODS,
   roundQty,
+  refreshClientTotals,
   applyStockChange,
   deductServiceBom,
   computeCardFeeRate,

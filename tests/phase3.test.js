@@ -138,7 +138,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
   assert.equal(os1.status, 201);
   assert.match(os1.json.order.codigo_os, /^OS-\d{4}-0001$/);
   assert.equal(os1.json.order.status, 'BANCADA');
-  assert.equal(os1.json.order.saldo_devedor, 70);
+  assert.equal(os1.json.order.saldo_devedor, 80);
   assert.ok(os1.json.stockAlerts.length >= 1);
   assert.equal(os1.json.stockAlerts[0].critico, true);
 
@@ -172,8 +172,8 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
     itens: [{ item_id: molaItem.id, quantidade: 1 }, { item_id: soldaItem.id, quantidade: 1 }]
   });
   assert.equal(amendRes.status, 200);
-  assert.equal(amendRes.json.order.valor_total, 100);
-  assert.equal(amendRes.json.order.saldo_devedor, 60);
+  assert.equal(amendRes.json.order.valor_total, 110);
+  assert.equal(amendRes.json.order.saldo_devedor, 70);
 
   // 6. Trava de entrega (409 QUITACAO_OBRIGATORIA) e entrega com troco
   const blockedDeliver = await client.req('POST', `/api/os/${os1.json.order.id}/status`, { status: 'ENTREGUE' });
@@ -182,7 +182,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
 
   const delivered = await client.req('POST', `/api/os/${os1.json.order.id}/status`, {
     status: 'ENTREGUE',
-    pagamentos: [{ meio_pagamento: 'ESPECIE', valor: 60, valor_recebido: 100 }]
+    pagamentos: [{ meio_pagamento: 'ESPECIE', valor: 70, valor_recebido: 100 }]
   });
   assert.equal(delivered.status, 200);
   assert.equal(delivered.json.order.status, 'ENTREGUE');
@@ -190,7 +190,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
 
   const dossier = await client.req('GET', `/api/clients/${cliCel.json.client.id}/dossier`);
   assert.equal(dossier.status, 200);
-  assert.equal(dossier.json.client.ltv_acumulado, 100);
+  assert.equal(dossier.json.client.ltv_acumulado, 110);
   assert.ok(dossier.json.active_warranties.length >= 1);
 
   // 7. Retrabalho / Garantia (receita 0 e custo_nao_qualidade > 0)
@@ -207,7 +207,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
     cliente_id: cliCel.json.client.id,
     enviar_direto_bancada: true,
     itens: [{ item_id: molaItem.id, quantidade: 1 }],
-    pagamentos: [{ meio_pagamento: 'PIX', valor: 45 }]
+    pagamentos: [{ meio_pagamento: 'PIX', valor: 50 }]
   });
   const shortCancel = await client.req('POST', `/api/os/${osCancel.json.order.id}/status`, {
     status: 'CANCELADA',
@@ -224,7 +224,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
 
   const estornoRow = server.db.prepare("SELECT * FROM caixa_ledger WHERE os_id = ? AND tipo_movimento = 'ESTORNO'").get(osCancel.json.order.id);
   assert.ok(estornoRow);
-  assert.equal(estornoRow.valor_bruto, -45);
+  assert.equal(estornoRow.valor_bruto, -50);
 
   // 9. Fotos WebP: rejeita invalida, salva valida no disco e remove ao deletar
   const badPhoto = await client.req('POST', `/api/os/${os1.json.order.id}/fotos`, {
@@ -250,6 +250,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
   assert.equal(prev58.status, 200);
   assert.equal(prev58.json.payload.columns, 32);
   assert.equal(prev58.json.payload.has_lens_risk, true);
+  assert.ok(prev58.json.payload.lines.some((l) => /^Data:\s\d{2}\/\d{2}\/\d{4}/.test(l)), 'Recibo deve exibir Data em DD/MM/AAAA');
   assert.ok(prev58.json.payload.lines.some((l) => l.includes('TERMO DE RISCO EM LENTES')));
   assert.ok(prev58.json.payload.qr_svg.includes('<svg'));
 
@@ -273,7 +274,18 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
   assert.equal(rawPrinted[1], 0x40);
   assert.ok(rawPrinted.toString('ascii').includes(osOrc.json.order.codigo_os));
 
-  // 11. Auditoria gravou acoes do operador
+  // 11. Auditoria gravou acoes do operador + Paginacao/Sort do Historico e ativo do Modo Cirurgico
+  const histRes = await client.req('GET', '/api/os?scope=historico&page=1&pageSize=10&sort=maior_valor');
+  assert.equal(histRes.status, 200);
+  assert.equal(histRes.json.page, 1);
+  assert.equal(histRes.json.pageSize, 10);
+  assert.ok(histRes.json.total >= 2);
+  assert.ok(histRes.json.totalPages >= 1);
+  assert.ok(histRes.json.orders[0].valor_total >= histRes.json.orders[histRes.json.orders.length - 1].valor_total);
+
+  const surgAsset = await client.req('GET', '/js/utils/surgical-mode.js');
+  assert.equal(surgAsset.status, 200);
+
   const audit = await client.req('GET', '/api/auth/auditoria?limit=30');
   assert.equal(audit.status, 200);
   assert.ok(audit.json.auditoria.some((a) => a.acao === 'ABRIR_RETRABALHO'));

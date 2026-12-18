@@ -5,6 +5,7 @@ const { requireGestao } = require('../middleware/security-middleware');
 const {
   updateVaultConfig,
   createLightningBackup,
+  createCompleteBackup,
   createIncrementalMediaBackup,
   recycleDeliveredMedia,
   restoreEncryptedBackup,
@@ -12,10 +13,17 @@ const {
   getSafeBackupFilePath
 } = require('../services/backup-vault-service');
 const {
+  getCloudConfig,
+  updateCloudConfig,
+  uploadBackupToCloud,
+  testCloudConnection
+} = require('../services/cloud-upload-service');
+const {
   getUpdaterStatus,
   updateUpdaterConfig,
   checkSystemUpdate,
-  applySystemUpdate
+  applySystemUpdate,
+  stageRemoteUpdate
 } = require('../services/updater-service');
 
 function actorFromReq(req) {
@@ -44,11 +52,53 @@ function createVaultUpdaterRouter({ db, dataDir, rootDir, syncHub, onRequestRest
     }
   });
 
-  router.post('/vault/backup/lightning', requireGestao, (req, res, next) => {
+  router.post('/vault/backup/lightning', requireGestao, async (req, res, next) => {
     try {
       const result = createLightningBackup(db, dataDir, req.body || {}, actorFromReq(req));
+      const cloudUpload = await uploadBackupToCloud(db, dataDir, {
+        filePath: result.file_path,
+        fileName: result.file_name,
+        folder: result.folder || 'manuais'
+      });
       syncHub?.broadcast('vault:updated', { action: 'backup_db', file_name: result.file_name });
-      res.status(201).json({ ok: true, ...result });
+      res.status(201).json({ ok: true, ...result, cloud_upload: cloudUpload });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/vault/backup/complete', requireGestao, async (req, res, next) => {
+    try {
+      const result = createCompleteBackup(db, dataDir, req.body || {}, actorFromReq(req));
+      const cloudUpload = await uploadBackupToCloud(db, dataDir, {
+        filePath: result.file_path,
+        fileName: result.file_name,
+        folder: 'manuais'
+      });
+      syncHub?.broadcast('vault:updated', { action: 'backup_complete', file_name: result.file_name });
+      res.status(201).json({ ok: true, ...result, cloud_upload: cloudUpload });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/vault/cloud', requireGestao, (_req, res) => {
+    res.json({ cloud_config: getCloudConfig(db) });
+  });
+
+  router.put('/vault/cloud', requireGestao, (req, res, next) => {
+    try {
+      const cloud_config = updateCloudConfig(db, dataDir, req.body || {}, actorFromReq(req));
+      res.json({ ok: true, cloud_config });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/vault/cloud/test', requireGestao, async (req, res, next) => {
+    try {
+      const result = await testCloudConnection(db, dataDir, req.body || {});
+      res.json(result);
     } catch (err) {
       next(err);
     }
@@ -99,7 +149,7 @@ function createVaultUpdaterRouter({ db, dataDir, rootDir, syncHub, onRequestRest
 
   // --- Auto-Updater Seguro (GitHub Releases / Manifest JSON / ZIP) ---
   router.get('/updater/status', requireGestao, (_req, res) => {
-    res.json(getUpdaterStatus(db, rootDir));
+    res.json(getUpdaterStatus(db, rootDir, dataDir));
   });
 
   router.put('/updater/config', requireGestao, (req, res, next) => {
@@ -113,8 +163,23 @@ function createVaultUpdaterRouter({ db, dataDir, rootDir, syncHub, onRequestRest
 
   router.post('/updater/check', requireGestao, async (req, res, next) => {
     try {
-      const check = await checkSystemUpdate(db, rootDir, req.body || {});
+      const b = req.body || {};
+      const check = await checkSystemUpdate(db, rootDir, {
+        ...b,
+        dataDir,
+        stageInBackground: Boolean(b.stage)
+      });
       res.json(check);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/updater/stage', requireGestao, async (_req, res, next) => {
+    try {
+      const status = getUpdaterStatus(db, rootDir, dataDir);
+      const staged = await stageRemoteUpdate(db, dataDir, status.last_check);
+      res.json({ ok: Boolean(staged && staged.ready), staged });
     } catch (err) {
       next(err);
     }
@@ -122,7 +187,16 @@ function createVaultUpdaterRouter({ db, dataDir, rootDir, syncHub, onRequestRest
 
   router.post('/updater/apply', requireGestao, async (req, res, next) => {
     try {
-      const result = await applySystemUpdate(db, dataDir, rootDir, req.body || {}, actorFromReq(req));
+      const b = req.body || {};
+      const safeOpts = {
+        use_staged: Boolean(b.use_staged),
+        zip_base64: b.zip_base64,
+        file_name: b.file_name,
+        download_url: b.download_url,
+        expected_sha256: b.expected_sha256,
+        target_version: b.target_version
+      };
+      const result = await applySystemUpdate(db, dataDir, rootDir, safeOpts, actorFromReq(req));
       syncHub?.broadcast('updater:applied', { version: result.version, applied_count: result.applied_count });
       res.json(result);
     } catch (err) {

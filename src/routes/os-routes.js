@@ -11,7 +11,7 @@ const {
 const {
   previewNextOsCode,
   getOrderById,
-  listOrders,
+  listOrdersPaginated,
   createOrder,
   createQuickBatchOrders,
   amendOrder,
@@ -73,14 +73,18 @@ function createOsRouter({ db, dataDir, syncHub }) {
   });
 
   router.get('/os', requireOperator, (req, res) => {
-    const orders = listOrders(db, {
+    const result = listOrdersPaginated(db, {
       scope: req.query.scope,
       status: req.query.status,
       dominio: req.query.dominio,
       search: req.query.search,
-      limit: req.query.limit
+      date_from: req.query.date_from,
+      date_to: req.query.date_to,
+      sort: req.query.sort,
+      page: req.query.page,
+      pageSize: req.query.pageSize || req.query.limit
     });
-    res.json({ orders });
+    res.json(result);
   });
 
   router.get('/os/:idOrCode', requireOperator, (req, res, next) => {

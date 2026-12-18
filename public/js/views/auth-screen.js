@@ -6,7 +6,7 @@
     const { getDefaultBrandSvgForMode } = global.CTI_ICONS;
     const settings = status.settings || {};
     const brandName = settings.brand_name || 'CTI Pro Oficina';
-    const brandSlogan = settings.brand_slogan || 'Oficina de Precisao Optica';
+    const brandSlogan = settings.brand_slogan || 'Oficina de Precisão Óptica';
     const brandSvg = settings.brand_icon_svg || getDefaultBrandSvgForMode(settings.operation_mode);
 
     let mode = 'LAN_PIN';
@@ -34,11 +34,11 @@
                 <h1>${escapeHtml(brandName)}</h1>
               </div>
             </div>
-            <p class="form-hint">Este dispositivo esta acessando pela rede Wi-Fi. Informe o PIN de Rede exibido no computador principal.</p>
+            <p class="form-hint">Este dispositivo está acessando pela rede Wi-Fi. Informe o PIN de Rede exibido no computador principal.</p>
             <form id="auth-lan-form" class="auth-form">
               <div class="form-group">
-                <label class="form-label" for="auth-lan-pin">PIN de Rede (4 a 6 digitos)</label>
-                <input id="auth-lan-pin" class="form-control mono" type="password" inputmode="numeric" maxlength="6" placeholder="Digite o PIN" required />
+                <label class="form-label" for="auth-lan-pin">PIN de Rede (4 a 6 dígitos)</label>
+                <input id="auth-lan-pin" class="form-control mono" type="password" inputmode="numeric" maxlength="6" data-mask="digits" autocomplete="one-time-code" placeholder="Digite o PIN" required />
               </div>
               <p id="auth-error-msg" class="form-error hidden"></p>
               <button type="submit" class="btn btn-accent">Liberar Dispositivo</button>
@@ -48,9 +48,11 @@
       `;
       const form = rootEl.querySelector('#auth-lan-form');
       const errEl = rootEl.querySelector('#auth-error-msg');
+      const submitBtn = form.querySelector('button[type="submit"]');
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         errEl.classList.add('hidden');
+        submitBtn.disabled = true;
         try {
           const pin = rootEl.querySelector('#auth-lan-pin').value.trim();
           await global.CTI_API.post('/api/system/verify-lan-pin', { pin }, { skipAuthHook: true });
@@ -59,6 +61,7 @@
         } catch (err) {
           errEl.textContent = err.message;
           errEl.classList.remove('hidden');
+          submitBtn.disabled = false;
         }
       });
       focusFirst();
@@ -76,7 +79,7 @@
                 <h1>${escapeHtml(brandName)}</h1>
               </div>
             </div>
-            <p class="form-hint">Crie o primeiro usuario Gestor para destravar o sistema e configurar o PIN de Gestao.</p>
+            <p class="form-hint">Crie o primeiro usuário Gestor para destravar o sistema e configurar o PIN de Gestão.</p>
             <form id="auth-setup-form" class="auth-form">
               <div class="form-group">
                 <label class="form-label" for="setup-nome">Nome completo</label>
@@ -84,16 +87,16 @@
               </div>
               <div class="form-group">
                 <label class="form-label" for="setup-login">Login pessoal</label>
-                <input id="setup-login" class="form-control" type="text" placeholder="Ex: allan" required />
+                <input id="setup-login" class="form-control" type="text" autocomplete="username" autocapitalize="none" placeholder="Ex: allan" required />
               </div>
               <div class="form-group">
-                <label class="form-label" for="setup-senha">Senha pessoal (min. 4 caracteres)</label>
-                <input id="setup-senha" class="form-control" type="password" minlength="4" required />
+                <label class="form-label" for="setup-senha">Senha pessoal (mín. 4 caracteres)</label>
+                <input id="setup-senha" class="form-control" type="password" autocomplete="new-password" minlength="4" required />
               </div>
               <div class="form-group">
-                <label class="form-label" for="setup-pin">PIN de Gestao (4 a 8 digitos)</label>
-                <input id="setup-pin" class="form-control mono" type="password" inputmode="numeric" maxlength="8" placeholder="Ex: 4321" required />
-                <span class="form-hint">Usado para liberar opcoes avancadas quando o sistema estiver no Modo Balcao.</span>
+                <label class="form-label" for="setup-pin">PIN de Gestão (4 a 8 dígitos)</label>
+                <input id="setup-pin" class="form-control mono" type="password" inputmode="numeric" maxlength="8" data-mask="digits" autocomplete="off" placeholder="Ex: 4321" required />
+                <span class="form-hint">Usado para liberar opções avançadas quando o sistema estiver no Modo Balcão.</span>
               </div>
               <p id="auth-error-msg" class="form-error hidden"></p>
               <button type="submit" class="btn btn-accent">Criar Gestor e Entrar</button>
@@ -103,9 +106,11 @@
       `;
       const form = rootEl.querySelector('#auth-setup-form');
       const errEl = rootEl.querySelector('#auth-error-msg');
+      const submitBtn = form.querySelector('button[type="submit"]');
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         errEl.classList.add('hidden');
+        submitBtn.disabled = true;
         try {
           await global.CTI_API.post('/api/auth/setup', {
             nome: rootEl.querySelector('#setup-nome').value.trim(),
@@ -118,6 +123,7 @@
         } catch (err) {
           errEl.textContent = err.message;
           errEl.classList.remove('hidden');
+          submitBtn.disabled = false;
         }
       });
       focusFirst();
@@ -137,22 +143,22 @@
           </div>
           <form id="auth-login-form" class="auth-form">
             <div class="form-group">
-              <label class="form-label" for="login-user">Usuario / Login</label>
-              <input id="login-user" class="form-control" type="text" placeholder="Seu login" required />
+              <label class="form-label" for="login-user">Usuário / Login</label>
+              <input id="login-user" class="form-control" type="text" autocomplete="username" autocapitalize="none" placeholder="Seu login" required />
             </div>
             <div class="form-group">
               <label class="form-label" for="login-pass">Senha pessoal</label>
-              <input id="login-pass" class="form-control" type="password" placeholder="Sua senha" required />
+              <input id="login-pass" class="form-control" type="password" autocomplete="current-password" placeholder="Sua senha" required />
             </div>
             <div class="form-group">
-              <span class="form-label">Iniciar sessao em</span>
+              <span class="form-label">Iniciar sessão em</span>
               <div class="auth-mode-grid">
                 <button type="button" class="auth-mode-option is-active" data-start-mode="BALCAO">
-                  <strong>Balcao</strong>
-                  <div class="form-hint">Tela limpa e rapida para o dia a dia</div>
+                  <strong>Balcão</strong>
+                  <div class="form-hint">Tela limpa e rápida para o dia a dia</div>
                 </button>
                 <button type="button" class="auth-mode-option" data-start-mode="GESTAO">
-                  <strong>Gestao</strong>
+                  <strong>Gestão</strong>
                   <div class="form-hint">BI, estoque, ajustes e auditoria</div>
                 </button>
               </div>
@@ -175,9 +181,11 @@
 
     const form = rootEl.querySelector('#auth-login-form');
     const errEl = rootEl.querySelector('#auth-error-msg');
+    const submitBtn = form.querySelector('button[type="submit"]');
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       errEl.classList.add('hidden');
+      submitBtn.disabled = true;
       try {
         const res = await global.CTI_API.post('/api/auth/login', {
           login: rootEl.querySelector('#login-user').value.trim(),
@@ -189,6 +197,7 @@
       } catch (err) {
         errEl.textContent = err.message;
         errEl.classList.remove('hidden');
+        submitBtn.disabled = false;
       }
     });
     focusFirst();

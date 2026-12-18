@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { normalizePhoneE164, formatPhoneBr, normalizeCpfCnpj } = require('../utils/phone');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getPublicSettings } = require('./settings-service');
 const { getOpenCashSession } = require('./cash-service');
@@ -37,6 +38,7 @@ function listPartners(db, { includeInactive = false } = {}) {
 
   return rows.map((r) => ({
     ...r,
+    telefone_formatado: formatPhoneBr(r.telefone || ''),
     regra_comissao: parseJsonSafe(r.regra_comissao_json, { optica_pct: 0, cutelaria_pct: 0 })
   }));
 }
@@ -45,8 +47,8 @@ function savePartner(db, payload = {}, actor = {}) {
   const id = payload.id ? Number(payload.id) : null;
   const nome = String(payload.nome || '').trim();
   if (nome.length < 2) throw new ValidationError('Nome do parceiro obrigatorio (min. 2 caracteres).');
-  const documento = String(payload.documento || '').trim().slice(0, 30) || null;
-  const telefone = String(payload.telefone || '').trim().slice(0, 30) || null;
+  const documento = payload.documento ? (normalizeCpfCnpj(payload.documento) || null) : null;
+  const telefone = payload.telefone ? normalizePhoneE164(payload.telefone) : null;
   const regra = payload.regra_comissao || {};
   const opticaPct = Math.max(0, Math.min(100, roundMoney(regra.optica_pct ?? payload.optica_pct ?? 0)));
   const cutelariaPct = Math.max(0, Math.min(100, roundMoney(regra.cutelaria_pct ?? payload.cutelaria_pct ?? 0)));
@@ -84,7 +86,11 @@ function savePartner(db, payload = {}, actor = {}) {
   })();
 
   const row = db.prepare('SELECT * FROM parceiros_tecnicos WHERE id = ?').get(savedId);
-  return { ...row, regra_comissao: parseJsonSafe(row.regra_comissao_json, {}) };
+  return {
+    ...row,
+    telefone_formatado: formatPhoneBr(row.telefone || ''),
+    regra_comissao: parseJsonSafe(row.regra_comissao_json, {})
+  };
 }
 
 function getPeriodBounds(db, query = {}) {
@@ -143,8 +149,8 @@ function calculatePartnerCommissions(db, query = {}) {
       const bomCost = base === 'LIQUIDO_BOM' ? roundMoney(bomByOs.get(o.id) || 0) : 0;
       const baseCalc = Math.max(0, roundMoney(valBruto - bomCost));
       const pct = o.dominio === 'CUTELARIA'
-        ? Number(p.regra_comissao?.cutelaria_pct || 0)
-        : Number(p.regra_comissao?.optica_pct || 0);
+        ? Number(p.regra_comissao?.cutelaria_pct ?? p.regra_comissao?.CUTELARIA ?? 0)
+        : Number(p.regra_comissao?.optica_pct ?? p.regra_comissao?.OPTICA ?? 0);
       const valorComissao = roundMoney(baseCalc * (pct / 100));
       const pago = paidOsSet.has(Number(o.id));
 

@@ -4,11 +4,14 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 
 ---
 
-## Regra 1: Modularidade e Teto de Linhas (Regra 450 / 600)
+## Regra 1: Modularidade, Teto de Linhas e Dependencias Offline
 
-- **Faixa ideal:** arquivos `.js`, `.css`, `.html` e `.sql` devem operar entre **250 e 450 linhas**, com responsabilidade unica e alta coesao.
-- **Teto maximo estrito:** **600 linhas** por arquivo. Ao atingir ~450 linhas, avalie decompor em submodulos coesos antes de acrescentar novas responsabilidades.
+- **Faixa ideal:** arquivos `.js`, `.css`, `.html` e `.sql` autorais do projeto devem operar entre **250 e 450 linhas**, com responsabilidade unica e alta coesao.
+- **Teto maximo estrito:** **600 linhas** por arquivo autoral. Ao atingir ~450 linhas, avalie decompor em submodulos coesos antes de acrescentar novas responsabilidades.
 - **Sem fragmentacao artificial:** evite quebrar um modulo coeso em dezenas de micro-arquivos de 30 linhas apenas por burocracia.
+- **Zero CDN externo em runtime:** fontes (`public/fonts/`), icones e bibliotecas de interface devem residir localmente dentro de `public/` para garantir operacao 100% offline na oficina.
+- **Bibliotecas de Frontend (`public/vendor/`):** permitidas quando resolverem problemas reais de UI/UX melhor que codigo manual (ex.: *DOM morphing* para preservar foco/scroll, *drag-and-drop* no Kanban, graficos interativos no BI, mascaras), desde que sejam leves, armazenadas localmente em `public/vendor/` sem etapa pesada de *build* (*bundler*) e compativeis com o Auto-Updater ZIP. Arquivos de terceiros em `public/vendor/` ficam isentos da auditoria de linhas em `tests/audit-lines.js`.
+- **Dependencias de Backend (`package.json`):** manter o servidor enxuto; caso uma nova dependencia de runtime seja indispensavel no servidor, e obrigatorio atualizar o `iniciar.bat` e o fluxo de atualizacao para garantir instalacao automatica em ambientes ja existentes.
 
 ---
 
@@ -16,14 +19,15 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 
 - E proibido usar emojis ou pictogramas Unicode em interface, botoes, cabecalhos, badges, alertas, graficos, toasts, logs, SQL, seeds ou documentacao.
 - Toda iconografia utiliza exclusivamente **SVGs inline de traco fino** (`stroke-width: 1.5px` a `1.75px`, `stroke="currentColor"`, `fill="none"`) e **micro-LEDs CSS geometricos** (`6px`).
+- **Acentuacao do portugues:** caracteres acentuados do portugues (`a, e, i, o, u` com acento, `c` cedilha, til, etc.) sao permitidos e **exigidos** na interface (ver Regra 6) e nao configuram violacao desta regra.
 
 ---
 
-## Regra 3: Fonte Unica da Verdade & Isolamento de Dados
+## Regra 3: Fonte Unica da Verdade, Isolamento & Atualizacao Nao-Destrutiva
 
 - **SQLite Central (`data/cti_oficina.db`):** hospedado pelo servidor Node.js local, aberto sempre com `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, `PRAGMA synchronous = NORMAL` e `PRAGMA busy_timeout = 5000`.
 - **Proibido banco paralelo no navegador:** nao duplicar colecoes operacionais em `IndexedDB` ou `localStorage`. O navegador guarda apenas preferencias leves de UI e sessao.
-- **Sincronizacao LAN com trava Poka-Yoke:** eventos recebidos via WebSocket `/ws` respeitam obrigatoriamente `isInteractingWithModalOrForm()` — atualizacoes remotas nunca fecham modais nem apagam inputs em digitacao.
+- **Sincronizacao LAN e re-renderizacao nao-destrutiva:** eventos recebidos via WebSocket `/ws` respeitam obrigatoriamente `isInteractingWithModalOrForm()` — atualizacoes remotas nunca fecham modais nem apagam inputs em digitacao. Alem disso, atualizacoes de tela, filtros, chips e reconexoes devem atualizar apenas o trecho necessario do DOM (ou usar *DOM morphing* via `public/vendor/`), **preservando posicao de scroll, foco de teclado e selecao ativa**.
 - **Isolamento da pasta `data/`:** banco SQLite, midias WebP (`data/media/`) e backups (`data/backups/`) residem exclusivamente em `data/`. Atualizacoes de codigo jamais tocam ou sobrescrevem `data/`.
 
 ---
@@ -37,6 +41,8 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 - **Idempotencia contra duplo clique:** rotas de criacao de OS, recebimento, PDV e sangria validam chave de idempotencia (`x-idempotency-key`) e bloqueiam o botao durante o envio.
 - **Trava Flexivel de BOM:** baixar insumos abaixo do estoque minimo ou negativo acende alerta visual de reposicao urgente, mas **jamais bloqueia** o tecnico de iniciar ou concluir uma OS na bancada.
 - **Imunidade de OS Cancelada & Retrabalho:** OS `CANCELADA` exige motivo, estorna BOM e bloqueia faturamento. OS de garantia/retrabalho registra `os_origem_garantia_id`, exige causa raiz, tem receita `R$ 0,00` e contabiliza custo de insumos em `custo_nao_qualidade`.
+- **Padronizacao de Entradas, Mascaras & Sanitizacao (Fase 0):** toda entrada de documento, telefone, dinheiro, data, CEP e horario usa `CTI_FMT` (`public/js/core/format-masks.js` / `data-mask`) no frontend e validacao central no backend (`parseMoney`, `normalizePhoneE164`, `normalizeCpfCnpj` com digito verificador modulo 11 e bloqueio de duplicidade, `normalizeIsoDate`, `sanitizePixKeyForEmv`). Buscas SQL de CPF/CNPJ devem normalizar pontuacao (`REPLACE`) e a UI deve exibir datas em `DD/MM/AAAA` e valores em `R$ 1.234,56`.
+- **Chave Canonica Anti-Duplicidade com/sem Acento (Fase 0.5):** toda criacao, busca, auto-aprendizado e agrupamento analitico de texto livre (catalogo, combos, atributos, clientes e BI) deve comparar, deduplicar e agrupar via `canonicalKey()` (`src/utils/text-canonical.js`: espacos colapsados + NFD sem acento + minusculo), bloqueando duplicatas por variacao de acento/caixa e preservando a forma acentuada na exibicao (`preferAccentedLabel`).
 
 ---
 
@@ -49,13 +55,19 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 
 ---
 
-## Regra 6: UX, Ergonomia, Orcamento de Cliques & 5 Viewports
+## Regra 6: UX, Portugues Acentuado, Ergonomia & 5 Viewports
 
-- **Fidelidade ao `DESIGN.md`:** temas *Warm Atelier*, *Titanium Dark* e *Modo Foco (`F8`)*; fontes locais `Sora` e `JetBrains Mono` (`tabular-nums`); Motor Anti-Quebra de Contraste (YIQ).
-- **Revelacao Progressiva (`Modo Balcao` vs. `Modo Gestao`):** o expediente diario exibe somente Atendimento, Bancada, Clientes, Caixa/PDV e Avisos WhatsApp; o Modo Gestao (protegido por perfil ou PIN trocavel) libera BI/DRE, Catalogo/BOM/Kardex, Contas a Pagar, Comissoes, Reguas/NPS, Auditoria, Cofre/Nuvem, Impressora, IA Local e Updater.
-- **Zero Beco Sem Saida e Zero Dialogos Nativos:** nenhum botao sem acao; proibido `alert()`, `confirm()` e `prompt()` nativos do browser (usar `ActionDialog`); formularios alterados sao protegidos por `DirtyFormGuard`; proibida classe `.btn` em `<input>`, `<select>` ou `<textarea>`.
-- **Operacao por Teclado & Impressao Direta:** modais centralizados com autofocus `< 50ms`, fechamento por `Esc`, atalhos de balcao (`F2`, `F3`, `F4`, `F6`, `F7`, `F8`, `F9`, `Ctrl+K`, `Ctrl+Y`, `Ctrl+Z`) e impressao termica direta adaptavel (`80mm`/`76mm`/`58mm`/`50x30mm`/`A4`).
-- **5 Viewports Nativos:** toda tela e modal deve funcionar sem scroll horizontal ou esmagamento em **Celular** (`<768px`), **Tablet** (`768-1024px`), **Monitor Quadrado** (`1024-1280px`), **Wide** (`1366-1920px`) e **Ultrawide** (`>1920px`, com largura maxima de leitura `1680px`).
+- **Fidelidade ao `DESIGN.md`:** temas *Warm Atelier*, *Titanium Dark* e *Modo Foco (`F8`)*; fontes locais `Sora` e `JetBrains Mono` em `public/fonts/` (`tabular-nums`); Motor Anti-Quebra de Contraste (YIQ).
+- **Portugues Acentuado na Interface:** todo texto visivel ao usuario final (titulos, menus, botoes, labels, placeholders, badges, toasts, dialogos, alertas e comprovantes UTF-8) deve ser escrito em **portugues correto com acentuacao**. Chaves tecnicas, rotas, SQL e identificadores de codigo permanecem em ASCII.
+- **Revelacao Progressiva (`Modo Balcao` vs. `Modo Gestao`):**
+  - O expediente diario no Balcao exibe **5 areas principais** sem duplicidade de tela inicial: `Atendimento` (cockpit unico de entrada com KPIs do dia, busca rapida e fila de prontos/atencao), `Bancada`, `Clientes`, `Caixa / PDV` e `WhatsApp & Mensagens`.
+  - No celular (`< 768px`), a barra inferior fixa exibe obrigatoriamente **`Atendimento`, `Bancada`, `Clientes`, `Caixa`** + drawer **`Mais`** (nunca deixando o Caixa fora da barra principal).
+  - O `Modo Gestao` (protegido por perfil ou PIN trocavel) acrescenta o bloco executivo na tela inicial e libera `BI & DRE`, `Catalogo & BOM`, `Contas a Pagar`, `Comissoes` (se ativo) e `Configuracoes` (Operadores/Auditoria, Rede LAN, Cofre/Nuvem, Impressora, IA Local, Atualizacoes e Diagnostico).
+- **Zero Beco Sem Saida, Zero Dialogos Nativos & Fluxos Completos:**
+  - Nenhum botao sem acao; todo estagio da FSM exibido em filtros ou indicadores (incluindo `AGUARDANDO_PECA`) deve ter transicao acionavel na interface.
+  - Proibido `alert()`, `confirm()` e `prompt()` nativos do browser (usar `ActionDialog`); formularios alterados sao protegidos por `DirtyFormGuard`; proibida classe `.btn` em `<input>`, `<select>` ou `<textarea>`.
+- **Operacao por Teclado & Impressao Direta:** modais centralizados com autofocus `< 50ms`, fechamento por `Esc`, atalhos de balcao (`F2`, `F3`, `F4`, `F6`, `F7`, `F8`, `F9`, `Ctrl+K`, `Ctrl+Y`, `Ctrl+Z`), busca global real no Spotlight e navegacao completa por teclado (`Seta Cima/Baixo`, `Enter`, `Esc`) em comboboxes inline, alem de impressao termica direta adaptavel (`80mm`/`76mm`/`58mm`/`50x30mm`/`A4`).
+- **5 Viewports Nativos & Paridade Mobile:** toda tela, tabela operacional e modal deve funcionar sem scroll horizontal ou esmagamento em **Celular** (`<768px`, com alvos `>= 44px` e `env(safe-area-inset-bottom)`), **Tablet** (`768-1024px`), **Monitor Quadrado** (`1024-1280px`), **Wide** (`1366-1920px`) e **Ultrawide** (`>1920px`, max `1680px` / Kanban `1960px`). Toda tabela com versao mobile (`.list-cards-mobile`) deve exibir também seu estado vazio no celular.
 
 ---
 
@@ -71,7 +83,7 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 ## Regra 8: Portao de Validacao Antes de Concluir
 
 Nenhuma fase ou entrega e considerada pronta sem comprovar:
-1. Suite de testes automatizados (`node --test`) 100% aprovada com banco limpo/transacional.
-2. Auditoria de linhas (`<= 600` linhas) e ausencia de emojis em todo o repositorio.
+1. Suite de testes automatizados (`npm test` / `node --test`) 100% aprovada com banco limpo/transacional.
+2. Auditoria modular (`npm run audit`) aprovada: 100% dos arquivos autorais `<= 600` linhas (isentando `public/vendor/`) e zero emojis em todo o repositorio.
 3. `PRAGMA integrity_check` OK e ausencia de rotas mortas ou botoes sem acao.
-4. Verificacao visual e de layout nos viewports alvo (incluindo celular, quadrado e ultrawide).
+4. Verificacao visual e de layout em navegador nos viewports alvo (`1440x900`, `1024x768` e `390x844`), confirmando `0` erros no console e `0` overflow horizontal.

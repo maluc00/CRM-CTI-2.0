@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { cleanDisplayText, canonicalKey, preferAccentedLabel } = require('../utils/text-canonical');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getPublicSettings } = require('./settings-service');
 
@@ -76,10 +77,10 @@ function lookupCatalog(db, filters = {}) {
 }
 
 function createQuickCatalogItem(db, payload = {}, actor = {}) {
-  const nomeTecnico = String(payload.nome_tecnico || payload.nome || '').trim();
+  const nomeTecnico = cleanDisplayText(payload.nome_tecnico || payload.nome || '', 120);
   if (nomeTecnico.length < 2) throw new ValidationError('Nome tecnico do item e obrigatorio.');
 
-  const abreviacao = String(payload.abreviacao_balcao || payload.abreviacao || nomeTecnico).trim().slice(0, 40);
+  const abreviacao = cleanDisplayText(payload.abreviacao_balcao || payload.abreviacao || nomeTecnico, 48);
   const tipo = payload.tipo === 'PRODUTO' ? 'PRODUTO' : 'SERVICO';
   const { operation_mode } = getPublicSettings(db);
   const defaultDom = operation_mode === 'CUTLERY_ONLY' ? 'CUTELARIA' : 'OPTICA';
@@ -87,6 +88,16 @@ function createQuickCatalogItem(db, payload = {}, actor = {}) {
   const dominio = ['OPTICA', 'CUTELARIA', 'AMBOS'].includes(rawDom) ? rawDom : defaultDom;
   const precoVenda = roundMoney(payload.preco_venda || 0);
   if (precoVenda < 0) throw new ValidationError('Preco nao pode ser negativo.');
+
+  const targetKey = canonicalKey(nomeTecnico);
+  const existingCandidates = db.prepare(
+    'SELECT * FROM catalogo_itens WHERE ativo = 1 AND tipo = ? AND dominio = ?'
+  ).all(tipo, dominio);
+  const existing = existingCandidates.find((row) => canonicalKey(row.nome_tecnico) === targetKey);
+  if (existing) {
+    db.prepare('UPDATE catalogo_itens SET frequencia_uso = frequencia_uso + 1 WHERE id = ?').run(existing.id);
+    return db.prepare('SELECT * FROM catalogo_itens WHERE id = ?').get(existing.id);
+  }
 
   const sku = `${dominio.slice(0, 3)}-${tipo.slice(0, 3)}-${Date.now().toString(36).toUpperCase()}`;
 
@@ -148,24 +159,41 @@ function learnAttribute(db, { categoria, dominio, valor }) {
   if (!['MATERIAL', 'LOCAL_AVARIA', 'ESTADO_LENTE'].includes(cat)) {
     throw new ValidationError('Categoria de atributo invalida.');
   }
-  const cleanVal = String(valor || '').trim().slice(0, 80);
+  const cleanVal = cleanDisplayText(valor, 80);
   if (!cleanVal) throw new ValidationError('Valor do atributo obrigatorio.');
 
   const dom = ['OPTICA', 'CUTELARIA', 'AMBOS'].includes(String(dominio || '').toUpperCase())
     ? String(dominio).toUpperCase()
     : 'OPTICA';
 
-  db.prepare(
-    `INSERT INTO memoria_atributos (categoria, dominio, valor, frequencia_uso, ativo)
-     VALUES (?, ?, ?, 1, 1)
-     ON CONFLICT(categoria, dominio, valor) DO UPDATE SET
-       frequencia_uso = memoria_atributos.frequencia_uso + 1,
-       ativo = 1`
+  const key = canonicalKey(cleanVal);
+  const candidates = db.prepare(
+    'SELECT id, categoria, dominio, valor, frequencia_uso, ativo FROM memoria_atributos WHERE categoria = ? AND dominio = ? ORDER BY ativo DESC, frequencia_uso DESC, id ASC'
+  ).all(cat, dom);
+  const existing = candidates.find((row) => canonicalKey(row.valor) === key);
+
+  if (existing) {
+    const nextLabel = preferAccentedLabel(existing.valor, cleanVal);
+    let targetLabel = existing.valor;
+    if (nextLabel !== existing.valor) {
+      const conflict = candidates.find((row) => row.id !== existing.id && row.valor === nextLabel);
+      if (!conflict) targetLabel = nextLabel;
+    }
+    db.prepare(
+      'UPDATE memoria_atributos SET valor = ?, frequencia_uso = frequencia_uso + 1, ativo = 1 WHERE id = ?'
+    ).run(targetLabel, existing.id);
+    return db.prepare(
+      'SELECT id, categoria, dominio, valor, frequencia_uso FROM memoria_atributos WHERE id = ?'
+    ).get(existing.id);
+  }
+
+  const info = db.prepare(
+    'INSERT INTO memoria_atributos (categoria, dominio, valor, frequencia_uso, ativo) VALUES (?, ?, ?, 1, 1)'
   ).run(cat, dom, cleanVal);
 
   return db.prepare(
-    'SELECT id, categoria, dominio, valor, frequencia_uso FROM memoria_atributos WHERE categoria = ? AND dominio = ? AND valor = ?'
-  ).get(cat, dom, cleanVal);
+    'SELECT id, categoria, dominio, valor, frequencia_uso FROM memoria_atributos WHERE id = ?'
+  ).get(Number(info.lastInsertRowid));
 }
 
 module.exports = {

@@ -8,7 +8,9 @@ const {
   getClientDossier,
   createClient,
   updateClient,
-  softDeleteClient
+  softDeleteClient,
+  addClientPhone,
+  removeClientPhone
 } = require('../services/clients-service');
 
 function actorFromReq(req) {
@@ -68,6 +70,26 @@ function createClientsRouter({ db, syncHub }) {
     try {
       const result = softDeleteClient(db, req.params.id, actorFromReq(req));
       syncHub?.broadcast('clients:updated', { action: 'deleted', id: result.id });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/clients/:id/phones', requireOperator, (req, res, next) => {
+    try {
+      const phone = addClientPhone(db, req.params.id, req.body || {}, actorFromReq(req));
+      syncHub?.broadcast('clients:updated', { action: 'phone_added', id: Number(req.params.id) });
+      res.status(201).json({ ok: true, phone });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/clients/:id/phones/:phoneId', requireOperator, (req, res, next) => {
+    try {
+      const result = removeClientPhone(db, req.params.id, req.params.phoneId, actorFromReq(req));
+      syncHub?.broadcast('clients:updated', { action: 'phone_removed', id: Number(req.params.id) });
       res.json(result);
     } catch (err) {
       next(err);

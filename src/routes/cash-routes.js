@@ -33,6 +33,16 @@ const {
   calculatePartnerCommissions,
   payPartnerCommission
 } = require('../services/partners-commission-service');
+const {
+  getRestockSuggestions,
+  scheduleRestockPayable,
+  listEquipmentMaintenance,
+  saveEquipment,
+  deleteEquipment,
+  recordEquipmentMaintenance,
+  getMonthlyClosingPreview,
+  saveMonthlyClosing
+} = require('../services/monthly-closing-service');
 
 const {
   getVaultConfig,
@@ -289,6 +299,80 @@ function createCashRouter({ db, dataDir, syncHub }) {
       syncHub?.broadcast('cash:updated', { action: 'commission_paid', id: result.ledger.id });
       syncHub?.broadcast('partners:updated', { action: 'commission_paid' });
       res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Central de Custos: Reposicao de Estoque, Equipamentos & Fechamento Mensal ---
+  router.get('/costs/restock-suggestions', requireGestao, (_req, res) => {
+    res.json(getRestockSuggestions(db));
+  });
+
+  router.post('/costs/restock-suggestions/:itemId/schedule', requireGestao, (req, res, next) => {
+    try {
+      const result = scheduleRestockPayable(db, req.params.itemId, req.body || {}, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'restock_scheduled', id: result.conta.id });
+      res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/costs/equipment', requireGestao, (_req, res) => {
+    res.json({ equipamentos: listEquipmentMaintenance(db) });
+  });
+
+  router.post('/costs/equipment', requireGestao, (req, res, next) => {
+    try {
+      const equipamento = saveEquipment(db, req.body || {}, null, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'equipment_saved', id: equipamento.id });
+      res.status(201).json({ ok: true, equipamento });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/costs/equipment/:id', requireGestao, (req, res, next) => {
+    try {
+      const equipamento = saveEquipment(db, req.body || {}, req.params.id, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'equipment_saved', id: equipamento.id });
+      res.json({ ok: true, equipamento });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/costs/equipment/:id', requireGestao, (req, res, next) => {
+    try {
+      const result = deleteEquipment(db, req.params.id, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'equipment_deleted', id: Number(req.params.id) });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/costs/equipment/:id/maintenance', requireGestao, (req, res, next) => {
+    try {
+      const result = recordEquipmentMaintenance(db, req.params.id, req.body || {}, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'equipment_maintenance', id: result.equipamento.id });
+      if (req.body?.pagar_agora) syncHub?.broadcast('cash:updated', { action: 'payable_paid' });
+      res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/costs/monthly-closing', requireGestao, (req, res) => {
+    res.json(getMonthlyClosingPreview(db, req.query.competencia));
+  });
+
+  router.post('/costs/monthly-closing', requireGestao, (req, res, next) => {
+    try {
+      const closing = saveMonthlyClosing(db, req.body || {}, actorFromReq(req));
+      syncHub?.broadcast('finance:updated', { action: 'monthly_closing_saved', competencia: closing.competencia });
+      res.status(201).json({ ok: true, ...closing });
     } catch (err) {
       next(err);
     }

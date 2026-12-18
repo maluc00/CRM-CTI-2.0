@@ -62,9 +62,24 @@ O projeto usa `better-sqlite3` quando o binário nativo está disponível e, cas
 2. Baixe ou clone este repositório.
 3. Dê dois cliques em `iniciar.bat`.
 
-O inicializador verifica se o Node.js está instalado, roda `npm install` na primeira execução, sobe o servidor na porta 3000 e abre o navegador em `http://localhost:3000`. Se a porta já estiver em uso por uma instância do sistema, ele apenas abre o navegador. Quando uma atualização é aplicada pela interface, o servidor encerra com o código 75 e o inicializador o reinicia sozinho.
+O inicializador verifica se o Node.js está instalado, instala dependências na primeira execução (`npm install --omit=optional`) e abre uma central com opções diretas:
 
-Para usar outra porta, defina a variável de ambiente `PORT` antes de executar, ou altere a porta em Configurações > Rede LAN.
+- **`[1]` Janela Própria (Modo App):** inicia o servidor na porta 3000 e abre em janela isolada do Edge/Chrome (`--app=`) sem barra de endereço nem abas (experiência de aplicativo desktop).
+- **`[2]` Navegador Padrão:** inicia o servidor e abre no navegador comum.
+- **`[3]` Servidor Silencioso:** inicia apenas o servidor no terminal (ideal para acesso somente por celulares/tablets na rede Wi-Fi).
+- **`[4]` Auditoria + Testes:** executa `npm run audit` e `npm test`.
+- **`[5]` Gerar Release ZIP:** audita, testa e gera o pacote + `manifest.json` em `releases/`.
+- **`[6]` Pasta de Backups:** abre `data/backups/`.
+
+Também aceita argumentos diretos (ideal para criar um atalho na Área de Trabalho que abre direto sem passar pelo menu):
+
+- `iniciar.bat app` — abre direto em janela isolada sem barra de navegador
+- `iniciar.bat web` — abre direto no navegador padrão
+- `iniciar.bat server` — sobe apenas o servidor silencioso
+- `iniciar.bat test` — executa auditoria e testes
+- `iniciar.bat release` — executa auditoria, testes e gera o ZIP em `releases/`
+
+Quando uma atualização é aplicada pela interface, o servidor encerra com o código 75 e o `iniciar.bat` o reinicia automaticamente. Para usar outra porta, defina a variável de ambiente `PORT` antes de executar ou altere em Configurações > Rede LAN.
 
 ### Pela linha de comando
 

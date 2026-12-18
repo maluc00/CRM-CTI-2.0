@@ -30,10 +30,16 @@
     const root = document.documentElement;
     const themeMode = settings.theme_mode === 'titanium-dark' ? 'titanium-dark' : 'warm-atelier';
     const focusMode = Boolean(settings.focus_mode);
-    const accent = computeLuminance(settings.accent_color || '#0F766E');
+    const compact = Boolean(settings.switches && settings.switches.compact_tables);
+    const rawAccent = String(settings.accent_color || '').trim();
+    const effectiveAccentHex = (themeMode === 'titanium-dark' && (!rawAccent || rawAccent.toUpperCase() === '#0F766E'))
+      ? '#14B8A6'
+      : (rawAccent || '#0F766E');
+    const accent = computeLuminance(effectiveAccentHex);
 
     root.setAttribute('data-theme', themeMode);
     root.setAttribute('data-focus', focusMode ? 'true' : 'false');
+    root.setAttribute('data-density', compact ? 'compact' : 'comfortable');
     root.style.setProperty('--accent-color', accent.hex);
     root.style.setProperty('--accent-contrast', accent.contrastText);
     root.style.setProperty('--accent-ring', accent.focusRing);

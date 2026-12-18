@@ -93,9 +93,9 @@ test('Fase 1 - Schema, triggers imutaveis, auth, PIN Gestao, LAN, idempotencia e
     removeDirSafe(dataDir);
   });
 
-  // 1. Banco, 22 tabelas, integrity_check, modo padrao OPTICAL_ONLY e triggers
+  // 1. Banco, 25 tabelas, integrity_check, modo padrao OPTICAL_ONLY e triggers
   const tables = listUserTables(server.db);
-  assert.equal(tables.length, 22, `Esperava 22 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+  assert.equal(tables.length, 25, `Esperava 25 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
   const integrity = server.db.pragma('integrity_check');
   assert.equal(String(Object.values(integrity[0])[0]).toLowerCase(), 'ok');
@@ -230,7 +230,7 @@ test('Fase 1 - Schema, triggers imutaveis, auth, PIN Gestao, LAN, idempotencia e
   const raioxAllowed = await balcaoClient.request('GET', '/api/system/diagnostico/raiox');
   assert.equal(raioxAllowed.status, 200);
   assert.equal(raioxAllowed.json.status, 'OK');
-  assert.equal(raioxAllowed.json.table_count, 22);
+  assert.equal(raioxAllowed.json.table_count, 25);
 
   // 6. Rotacao de PIN de Gestao e configuracao LAN / QR SVG
   const rotatePin = await adminClient.request('PUT', '/api/auth/gestao-pin', { pin: '8765' });
@@ -297,7 +297,19 @@ test('Fase 1 - Schema, triggers imutaveis, auth, PIN Gestao, LAN, idempotencia e
   assert.equal(balcaoAfterRevoke.status, 401);
   assert.equal(balcaoAfterRevoke.json.code, 'OPERATOR_LOGIN_REQUIRED');
 
-  const auditRes = await adminClient.request('GET', '/api/auth/auditoria');
+  const auditRes = await adminClient.request('GET', '/api/auth/auditoria?page=1&pageSize=10');
   assert.equal(auditRes.status, 200);
   assert.ok(auditRes.json.auditoria.length >= 5);
+  assert.ok(auditRes.json.auditoria.length <= 10);
+  assert.equal(auditRes.json.page, 1);
+  assert.equal(auditRes.json.pageSize, 10);
+  assert.ok(auditRes.json.total >= 5);
+  assert.ok(auditRes.json.totalPages >= 1);
+
+  const auditSearchRes = await adminClient.request('GET', '/api/auth/auditoria?search=julia&pageSize=10');
+  assert.equal(auditSearchRes.status, 200);
+  assert.ok(auditSearchRes.json.total >= 1);
+
+  const pgAssetRes = await adminClient.request('GET', '/js/utils/pagination-bar.js');
+  assert.equal(pgAssetRes.status, 200);
 });

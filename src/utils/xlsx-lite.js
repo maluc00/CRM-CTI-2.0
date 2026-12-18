@@ -90,7 +90,10 @@ function unzipEntries(rawInput) {
 
   const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
   const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
   const entries = new Map();
+  let totalUncompressed = 0;
   let offset = cdOffset;
 
   for (let i = 0; i < totalEntries; i += 1) {
@@ -99,6 +102,7 @@ function unzipEntries(rawInput) {
     }
     const compMethod = buffer.readUInt16LE(offset + 10);
     const compSize = buffer.readUInt32LE(offset + 20);
+    const uncompSize = buffer.readUInt32LE(offset + 24);
     const nameLen = buffer.readUInt16LE(offset + 28);
     const extraLen = buffer.readUInt16LE(offset + 30);
     const commentLen = buffer.readUInt16LE(offset + 32);
@@ -107,15 +111,40 @@ function unzipEntries(rawInput) {
     const entryName = path.posix.normalize(rawName).replace(/^\.\//, '');
     offset += 46 + nameLen + extraLen + commentLen;
 
+    if (uncompSize > MAX_ENTRY_BYTES) {
+      const err = new Error(`Entrada XLSX excede o limite de 50 MB: ${entryName}`);
+      err.code = 'ZIP_LIMITE_EXCEDIDO';
+      err.statusCode = 400;
+      throw err;
+    }
+
     if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== LOCAL_SIG) {
       throw new Error(`Header local ZIP invalido para entrada: ${entryName}`);
     }
     const dataStart = localOffset + 30 + buffer.readUInt16LE(localOffset + 26) + buffer.readUInt16LE(localOffset + 28);
     const compSlice = buffer.subarray(dataStart, dataStart + compSize);
 
-    if (compMethod === 0) entries.set(entryName, Buffer.from(compSlice));
-    else if (compMethod === 8) entries.set(entryName, zlib.inflateRawSync(compSlice));
-    else throw new Error(`Metodo de compressao ZIP nao suportado (${compMethod}) em ${entryName}`);
+    let data;
+    if (compMethod === 0) data = Buffer.from(compSlice);
+    else if (compMethod === 8) {
+      try {
+        data = zlib.inflateRawSync(compSlice, { maxOutputLength: MAX_ENTRY_BYTES });
+      } catch (_inflateErr) {
+        const err = new Error(`Entrada XLSX excede limite seguro de descompressao: ${entryName}`);
+        err.code = 'ZIP_LIMITE_EXCEDIDO';
+        err.statusCode = 400;
+        throw err;
+      }
+    } else throw new Error(`Metodo de compressao ZIP nao suportado (${compMethod}) em ${entryName}`);
+
+    totalUncompressed += data.length;
+    if (totalUncompressed > MAX_TOTAL_BYTES) {
+      const err = new Error('Tamanho total extraido do XLSX excede o limite seguro de 80 MB.');
+      err.code = 'ZIP_LIMITE_EXCEDIDO';
+      err.statusCode = 400;
+      throw err;
+    }
+    entries.set(entryName, data);
   }
   return entries;
 }

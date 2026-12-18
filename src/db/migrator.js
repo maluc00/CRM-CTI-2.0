@@ -4,7 +4,58 @@
  * DatabaseMigrator - Migrador transacional idempotente do esquema SQLite.
  */
 
-const CURRENT_SCHEMA_VERSION = '1.0.0';
+const { canonicalKey, accentScore } = require('../utils/text-canonical');
+
+const CURRENT_SCHEMA_VERSION = '1.4.0';
+
+const STANDARD_CATALOG_ITEMS_V14 = [
+  ['OPT-SRV-PLAQUETAS-RB', 'SERVICO', 'OPTICA', 'Troca de Par de Plaquetas Ray-Ban', 'Plaquetas Ray-Ban', 50, 4, 'PAR', 90, 20, 92, 'INS-OPT-PLAQUETA'],
+  ['OPT-SRV-CRIATIVOS', 'SERVICO', 'OPTICA', 'Serviços Criativos e Adaptações Especiais', 'Serviços Criativos', 60, 4, 'UN', 90, 60, 68, null],
+  ['OPT-SRV-LIMPEZA', 'SERVICO', 'OPTICA', 'Limpeza Ultrassônica e Higienização Geral', 'Limpeza Geral', 40, 1.5, 'UN', 30, 20, 86, null],
+  ['OPT-SRV-HASTES-RB', 'SERVICO', 'OPTICA', 'Troca ou Recuperação de Hastes Ray-Ban', 'Hastes Ray-Ban', 110, 16, 'UN', 90, 60, 74, null],
+  ['OPT-SRV-SOLDA-ACETATO', 'SERVICO', 'OPTICA', 'Solda e Restauração em Acetato', 'Solda Acetato', 60, 3.5, 'UN', 90, 60, 90, null],
+  ['OPT-SRV-SOLDA-PECA', 'SERVICO', 'OPTICA', 'Solda com Reposição de Peça', 'Solda com Peça', 60, 5.5, 'UN', 90, 60, 82, 'INS-OPT-FLUXO'],
+  ['OPT-SRV-RESTAURACAO', 'SERVICO', 'OPTICA', 'Restauração Completa de Armação', 'Restauração', 350, 45, 'UN', 180, 1440, 34, null],
+  ['CUT-SRV-STALEKS', 'SERVICO', 'CUTELARIA', 'Afiação de Alicate Staleks', 'Afiação Staleks', 45, 1.5, 'UN', 30, 30, 96, null],
+  ['CUT-SRV-OUTROS', 'SERVICO', 'CUTELARIA', 'Afiação de Alicate (Outros Modelos)', 'Afiação Outros', 15, 0.8, 'UN', 30, 20, 88, null]
+];
+
+const STANDARD_PRICE_UPDATES_V14 = [
+  ['OPT-SRV-MOLA', 45, 50, null, null],
+  ['OPT-SRV-PLAQUETAS', 20, 15, null, null],
+  ['OPT-SRV-CHARNEIRA', 60, 50, null, null],
+  ['OPT-SRV-PARAFUSO', 15, 10, null, null],
+  ['OPT-SRV-HASTE', 65, 100, null, null],
+  ['OPT-SRV-PONTEIRAS', 30, 45, null, null],
+  ['OPT-SRV-SOLDA', 55, 60, 'Solda Metálica de Precisão (Prata/Estanho)', 'Solda Metal'],
+  ['OPT-SRV-BANHO-OURO', 180, 200, null, null],
+  ['CUT-SRV-ALICATE', 18, 15, 'Afiação de Alicate Mundial', 'Afiação Mundial']
+];
+
+const SEED_SKU_ACCENT_LABELS = {
+  'OPT-SRV-MOLA': ['Substituição e Alinhamento de Mola Flex', 'Mola'],
+  'OPT-SRV-HASTE': ['Troca ou Recuperação de Hastes', 'Hastes'],
+  'OPT-SRV-SOLDA': ['Solda Metálica de Precisão (Prata/Estanho)', 'Solda'],
+  'OPT-SRV-SOLDA-TI': ['Solda Laser / Micro-Solda em Titânio', 'Solda Titânio'],
+  'OPT-SRV-CHARNEIRA': ['Reconstrução e Fixação de Charneira', 'Charneira'],
+  'OPT-SRV-AJUSTE': ['Ajuste Geométrico e Desempeno de Armação', 'Ajuste'],
+  'OPT-SRV-PARAFUSO': ['Extração e Reposição de Micro-Parafuso', 'Parafuso'],
+  'OPT-SRV-ADAPTACAO': ['Adaptação Técnica de Lentes em Armação', 'Adaptação'],
+  'OPT-SRV-PONTEIRAS': ['Substituição de Par de Ponteiras', 'Ponteiras'],
+  'OPT-SRV-PLAQUETAS': ['Troca de Par de Plaquetas Anatômicas', 'Plaquetas'],
+  'OPT-SRV-BANHO-OURO': ['Banho Eletrolítico de Ouro e Polimento', 'Banho de Ouro'],
+  'CUT-SRV-ALICATE': ['Afiação de Precisão Alicate de Cutícula', 'Afiação Alicate'],
+  'CUT-SRV-TESOURA': ['Afiação de Tesoura Profissional Fio Laser/Navalha', 'Afiação Tesoura'],
+  'CUT-SRV-FACA': ["Afiação em Pedra D'Água Faca Chef / Cutelaria", 'Afiação Faca'],
+  'CUT-SRV-LAMINA': ['Retífica de Lâmina de Máquina de Cortar Cabelo', 'Lâmina Máquina'],
+  'OPT-PRD-SPRAY': ['Spray Limpa-Lentes Antiestático 30ml', 'Spray Limpa-Lentes'],
+  'OPT-PRD-ESTOJO': ['Estojo Rígido Forrado com Flanela', 'Estojo Rígido'],
+  'OPT-PRD-CORDAO': ['Cordão Retentor Esportivo em Silicone', 'Cordão Silicone'],
+  'CUT-PRD-OLEO': ['Óleo Mineral Protetivo para Aço Inox e Carbono', 'Óleo Protetivo'],
+  'INS-OPT-PONTEIRA': ['Par de Ponteiras em Acetato Termomoldável', 'Insumo Ponteira'],
+  'INS-OPT-FLUXO': ['Vareta Solda Prata e Fluxo Técnico', 'Insumo Solda'],
+  'INS-CUT-MOLA': ['Mola Espiral Inox para Alicate de Cutícula', 'Insumo Mola Alicate']
+};
 
 function parseSemverTuple(versionStr) {
   const clean = String(versionStr || '0.0.0').trim().replace(/^v/i, '');
@@ -42,7 +93,146 @@ function getTableColumnNames(db, tableName) {
   return new Set((Array.isArray(cols) ? cols : []).map((col) => col.name));
 }
 
-const MIGRATIONS = [];
+const MIGRATIONS = [
+  {
+    version: '1.1.0',
+    description: 'Indices de performance e trava unica de sessao de caixa aberta',
+    sql: [
+      'CREATE INDEX IF NOT EXISTS idx_os_fotos_os_ativo ON os_fotos(os_id, ativo);',
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_caixa_sessao_unica_aberta ON caixa_sessoes(status) WHERE status = 'ABERTO';",
+      'CREATE INDEX IF NOT EXISTS idx_ledger_origem_estorno ON caixa_ledger(ledger_origem_estorno_id);',
+      'CREATE INDEX IF NOT EXISTS idx_estoque_mov_os_tipo ON estoque_movimentacoes(os_id, tipo_movimento);',
+      'CREATE INDEX IF NOT EXISTS idx_estoque_mov_tipo_data ON estoque_movimentacoes(tipo_movimento, criado_em DESC);',
+      'CREATE INDEX IF NOT EXISTS idx_os_pendencias_pdv ON ordens_servico(ativo, eh_orcamento, status, saldo_devedor);',
+      'CREATE INDEX IF NOT EXISTS idx_wpp_fila_os ON whatsapp_fila_logs(os_id, ativo);',
+      'CREATE INDEX IF NOT EXISTS idx_wpp_fila_cliente ON whatsapp_fila_logs(cliente_id, ativo, criado_em DESC);',
+      'CREATE INDEX IF NOT EXISTS idx_bom_insumo ON ficha_tecnica_bom(insumo_id, ativo);'
+    ]
+  },
+  {
+    version: '1.2.0',
+    description: 'Tabela relacional clientes_telefones para multiplos contatos por cliente',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS clientes_telefones (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cliente_id INTEGER NOT NULL REFERENCES clientes(id),
+        telefone_e164 TEXT NOT NULL UNIQUE,
+        rotulo TEXT NOT NULL DEFAULT 'SECUNDARIO',
+        ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+        criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );`,
+      'CREATE INDEX IF NOT EXISTS idx_cli_tel_cliente ON clientes_telefones(cliente_id, ativo);'
+    ]
+  },
+  {
+    version: '1.3.0',
+    description: 'Deduplicacao canonica de atributos (com/sem acento) e acentuacao segura do catalogo padrao',
+    up: (db) => {
+      const attrs = db
+        .prepare('SELECT id, categoria, dominio, valor, frequencia_uso FROM memoria_atributos WHERE ativo = 1 ORDER BY id ASC')
+        .all();
+      const groups = new Map();
+      for (const row of attrs) {
+        const gKey = `${row.categoria}|${row.dominio}|${canonicalKey(row.valor)}`;
+        if (!groups.has(gKey)) groups.set(gKey, []);
+        groups.get(gKey).push(row);
+      }
+
+      const updFreq = db.prepare('UPDATE memoria_atributos SET frequencia_uso = ? WHERE id = ?');
+      const softDel = db.prepare('UPDATE memoria_atributos SET ativo = 0 WHERE id = ?');
+      for (const list of groups.values()) {
+        if (list.length <= 1) continue;
+        list.sort((a, b) => (accentScore(b.valor) - accentScore(a.valor)) || (b.frequencia_uso - a.frequencia_uso) || (a.id - b.id));
+        const keeper = list[0];
+        const totalFreq = list.reduce((sum, item) => sum + Number(item.frequencia_uso || 0), 0);
+        updFreq.run(totalFreq, keeper.id);
+        for (let i = 1; i < list.length; i += 1) {
+          softDel.run(list[i].id);
+        }
+      }
+
+      const updCat = db.prepare('UPDATE catalogo_itens SET nome_tecnico = ?, abreviacao_balcao = ? WHERE id = ?');
+      const catRows = db.prepare('SELECT id, codigo_sku, nome_tecnico FROM catalogo_itens WHERE ativo = 1').all();
+      for (const row of catRows) {
+        const target = SEED_SKU_ACCENT_LABELS[row.codigo_sku];
+        if (!target) continue;
+        if (canonicalKey(row.nome_tecnico) === canonicalKey(target[0])) {
+          updCat.run(target[0], target[1], row.id);
+        }
+      }
+    }
+  },
+  {
+    version: '1.4.0',
+    description: 'Padronizacao da tabela sugerida de servicos e precos de Optica e Cutelaria',
+    up: (db) => {
+      const insItem = db.prepare(
+        `INSERT OR IGNORE INTO catalogo_itens
+          (codigo_sku, tipo, dominio, nome_tecnico, abreviacao_balcao, preco_venda, custo_medio_ponderado, estoque_atual, estoque_minimo, unidade, garantia_dias, sla_padrao_minutos, frequencia_uso)
+         VALUES (?, ?, ?, ?, ?, ROUND(?, 2), ROUND(?, 2), 0, 0, ?, ?, ?, ?)`
+      );
+      const findBySku = db.prepare('SELECT id FROM catalogo_itens WHERE codigo_sku = ? AND ativo = 1');
+      const insBom = db.prepare(
+        'INSERT OR IGNORE INTO ficha_tecnica_bom (servico_id, insumo_id, quantidade_consumida) VALUES (?, ?, 1)'
+      );
+      for (const [sku, tipo, dom, nome, abrev, preco, cmp, un, gar, sla, freq, bomSku] of STANDARD_CATALOG_ITEMS_V14) {
+        insItem.run(sku, tipo, dom, nome, abrev, preco, cmp, un, gar, sla, freq);
+        if (bomSku) {
+          const srv = findBySku.get(sku);
+          const ins = findBySku.get(bomSku);
+          if (srv && ins) insBom.run(srv.id, ins.id);
+        }
+      }
+
+      const updPrice = db.prepare('UPDATE catalogo_itens SET preco_venda = ROUND(?, 2) WHERE codigo_sku = ? AND ROUND(preco_venda, 2) = ROUND(?, 2)');
+      const updFull = db.prepare('UPDATE catalogo_itens SET preco_venda = ROUND(?, 2), nome_tecnico = ?, abreviacao_balcao = ? WHERE codigo_sku = ? AND ROUND(preco_venda, 2) = ROUND(?, 2)');
+      for (const [sku, oldP, newP, nome, abrev] of STANDARD_PRICE_UPDATES_V14) {
+        if (nome && abrev) updFull.run(newP, nome, abrev, sku, oldP);
+        else updPrice.run(newP, sku, oldP);
+      }
+    }
+  },
+  {
+    version: '1.5.0',
+    description: 'Central de custos integrada: manutencao de equipamentos e fechamentos mensais',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS equipamentos_manutencao (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          nome TEXT NOT NULL,
+          categoria TEXT NOT NULL DEFAULT 'EQUIPAMENTO',
+          intervalo_dias INTEGER NOT NULL DEFAULT 90,
+          custo_estimado REAL NOT NULL DEFAULT 0,
+          ultima_manutencao_em TEXT,
+          proxima_manutencao_em TEXT,
+          observacoes TEXT DEFAULT '',
+          ativo INTEGER NOT NULL DEFAULT 1,
+          criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS fechamentos_mensais (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          competencia TEXT NOT NULL UNIQUE,
+          receita_bruta REAL NOT NULL DEFAULT 0,
+          receita_liquida REAL NOT NULL DEFAULT 0,
+          taxas_cartao REAL NOT NULL DEFAULT 0,
+          custo_bom REAL NOT NULL DEFAULT 0,
+          despesas_pagas REAL NOT NULL DEFAULT 0,
+          despesas_pendentes REAL NOT NULL DEFAULT 0,
+          comissoes_pagas REAL NOT NULL DEFAULT 0,
+          lucro_liquido REAL NOT NULL DEFAULT 0,
+          margem_pct REAL NOT NULL DEFAULT 0,
+          reserva_estoque_sugerida REAL NOT NULL DEFAULT 0,
+          resumo_json TEXT NOT NULL DEFAULT '{}',
+          observacoes TEXT DEFAULT '',
+          operador_id INTEGER REFERENCES operadores(id),
+          operador_nome TEXT DEFAULT '',
+          fechado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+      `);
+    }
+  }
+];
 
 function runInImmediateTransaction(db, fn) {
   if (typeof db.transaction === 'function') {

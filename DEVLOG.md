@@ -87,3 +87,46 @@ Regido pela **Regra 7** de `AGENTS.md` (rotacionar ao atingir 180 linhas; zero e
 - **Planejamento Pos-Fase 6 (`PLANO_BI_DASHBOARD.md`):**
   - Mapeamento completo dos modulos de Dashboard e BI das versoes legadas (`22-10`, `17-11`, `CRM - OFICINA`, `Oficina 2`) e especificacao em 4 etapas para a nova aba `#dashboard` (Balcao vs. Gestao) e evolucao do `#bi` (5 sub-abas incluindo Battle Mode, Dispersao/Mediana, What-If 3 sliders, SLA/Qualidade e Radar Churn).
 - **Validacao Final:** `npm test` (Fases 1 a 6) e `npm run audit` (`<= 600` linhas, zero emojis).
+
+---
+
+## Ondas 1 a 3 - Polimento UI/UX, Fontes Offline, Paridade Mobile & Portugues Acentuado (2026-12-17)
+- **Onda 1 & Onda 2 (Fluxos Criticos, Busca Global & Kanban Drag-and-Drop):**
+  - `public/js/core/dom-morph.js` + integracao nao-destrutiva no shell (`app.js`, `state-sync.js`, `app-shell-helpers.js`), modais (`modal-os-checkin.js`, `modal-pdv.js`) e `payment-widget.js`.
+  - Cockpit unificado em 5 areas (`view-dashboard.js` + `view-balcao.js`), `AGUARDANDO_PECA` na Bancada e `modal-os-detail.js`, `Spotlight` (`Ctrl+K`) com teclado e busca global real, e Kanban Drag-and-Drop com janela Undo 5s.
+- **Onda 3 (Fontes Locais, CSS Semantico, SVGs, Paridade Mobile & Portugues Acentuado):**
+  - **Fontes Offline (`public/fonts/` + `public/css/fonts.css`):** 12 arquivos `.woff2` (`Sora` e `JetBrains Mono`, pesos `400`, `600`, `700`, `latin` e `latin-ext`) servidos localmente sob CSP `font-src 'self' data:`.
+  - **Tokens Semanticos & Skeletons (`design-tokens.css`, `modals-ui.css`, `ui-dialogs.js`):** tokens de contraste/borda/toast nos 3 temas (Warm Atelier, Titanium Dark, F8 OLED), utilitarios (`.stack-sm`, `.stack-md`, `.row-between`) e `renderViewSkeleton()` nas views principais.
+  - **Graficos SVG & Icones (`bi-charts.js`, `dashboard-svg.js`, `view-clients.js`):** linha `Break-Even` em `var(--status-warn)` sem colisao, tooltips `<title>` na Curva Acumulada/Donut/Cascata DRE, valores compactos >= 10k na Cascata DRE e substituicao do `"x"` literal por icone SVG `close`.
+  - **Paridade Mobile & Portugues Acentuado:** `.list-cards-mobile` + estado vazio (e sincronizacao de checkboxes em Dispersao) em `view-catalog.js`, `view-gestao-finance.js`, `view-gestao-config.js`, `view-bi.js` e `view-bi-widgets.js`; revisao de acentuacao em todo texto visivel da UI.
+- **Validacao:** `node --check` em `public/js/`, smoke check HTTP/SQLite (`PRAGMA integrity_check = ok`, 12 `.woff2` validos), `npm run audit` (`131` arquivos `<= 600` linhas, zero emojis) e `npm test` (`11/11` suites). Observacao: validacao automatica via MCP Chrome DevTools ficou pendente de liberacao de `chrome://inspect/#remote-debugging` no ambiente local.
+
+---
+
+## Ciclo de Refinamento Pre-Testes - Fases 0 a 11 (2026-12-17)
+- **Fase 0 & 0.5 (Fundacao PT-BR e Chave Canonica):** `public/js/core/format-masks.js` (`CTI_FMT` com captura global), `src/utils/money.js` (`parseMoney`/`roundMoney`), `src/utils/phone.js` (DV CPF/CNPJ + `normalizeIsoDate`), `src/utils/text-canonical.js` (`canonicalKey` e `preferAccentedLabel`), migracao `1.3.0`, `Regra 4` no `AGENTS.md` e registro de achados em `ACHADOS_POS_REFINAMENTO.md`.
+- **Casca Global, Topbar `(i)` e Infraestrutura (`app.js`, `shell.css`, `server.js`, `iniciar.bat`):** alinhamento exato da borda `.brand-box`, barra `.module-toolbar` de 1 linha com popover `(i)` nas 10 telas, `Cache-Control: no-cache` para assets, opcao `[7]` no `iniciar.bat` para reiniciar porta `3000` e travas anti-duplo-clique no Auth.
+- **Modulos Operacionais & Financeiros (Fases 2 a 11):**
+  - `Atendimento`, `Fluxo de OS & Recibo`, `Bancada` e `Clientes`: mascaras e busca canonica sem acento, bloqueio de telefone secundario duplicado, exclusao de foto WebP, Modo Cirurgico com `Anterior`/`Proxima`, Kanban mobile e trava de Drag-and-Drop em entregues.
+  - `Caixa / PDV`, `WhatsApp`, `Catalogo / BOM / Kardex`, `Controladoria`, `Super BI / DRE` e `Configuracoes / Cofre / Updater`: mascaras monetarias/percentuais/horarios, QR PIX dinamico no Split, chip `10% PIX/Dinheiro`, dominio propagado no Battle Mode e IA Local, layout 2 colunas na DRE, datas `DD/MM/AAAA` e travas anti-duplo-clique em formularios e acoes criticas.
+- **Validacao de Release:** `npm run audit` (`136` arquivos `<= 600` linhas, zero emojis), `npm test` (`14/14` suites aprovadas), boot limpo SQLite (`PRAGMA integrity_check = ok`, schema `1.3.0`) e `npm run release:zip` (`releases/cti-pro-crm-v1.0.0.zip`, 126 arquivos + `manifest.json`).
+- **Backlog Pos-Refinamento & Tabela Oficial Sugerida (`1.4.0`):** `seed.sql` e migracao `1.4.0` padronizados com tabela sugerida de Optica e Afiacao de Alicates (preservando precos customizados), startup SQLite condicional (`database.js`), agrupamento canonico no BI (`bi-analytics-service.js`), atalho `10% PIX/Dinheiro` e recarga de dominio na `Nova OS` (`modal-os-checkin.js`), e deep-links do Cockpit para sub-abas em `#bi`, `#catalogo` e `#bancada`.
+
+---
+
+## Pos-Testes de Campo - Etapas 1 a 4 (2026-12-17)
+- **Etapa 1 & 4 (Shell Sidebar-First Limpo):** Eliminada a barra superior no desktop (`>= 768px`, mantendo apenas `mobile-only-topbar` no celular), removida a barra HUD inferior (atalhos integrados ao `Ctrl+K`) e a antiga central `openPreferencesF9Modal`, alternancia de tema na logo (`.brand-box`), `Configuracoes` movido para o rodape da sidebar e menu unico do usuario posicionado acima da pilula LAN clicavel (`#btn-top-qr`) + botao Atualizar (`#btn-top-refresh`).
+- **Etapa 2 (Check-in Anti-Duplicidade, Pagamentos N-Formas & Regra Caixa vs BI):** `findClientByPhone` com `last_frame`, trava do campo nome com `Trocar cliente` e 1 clique em `Usar Armacao Anterior` (`modal-os-checkin.js`); `payment-widget.js` com N linhas dinamicas + PIX QR somado e integrado em `Nova OS`, `PDV` e `Pagamentos / Desconto` (`modal-os-detail.js`) com descontos/cortesia editaveis em qualquer etapa (`os-service.js`, `pdv-service.js`); Caixa registra sinais na entrada enquanto BI contabiliza receita de OS apenas apos `ENTREGUE` (`bi-analytics-service.js`).
+- **Etapa 3 (Comprovante PNG WhatsApp & Sound Design Reativo):** Gerador Canvas PNG (`receipt-image.js`) com copiar para area de transferencia (`Ctrl+V`) ou disparo de imagem via API REST (`whatsapp-crm-service.js`), filtro WhatsApp focado em Prontos/Avaliacao Pos-Entrega, correcao `sync:clients` no `state-sync.js` e sintetizador Web Audio offline (`audio-synth.js`) conectado a entrada LAN, OS `PRONTO`, Nova OS, Caixa/PDV e scanner USB.
+- **Etapa A (Bug F5, Scroll Kanban & Paginacao 10..100):** Corrigida a causa raiz da tela em branco no `F5` (`dom-morph.js` + `app.js`), scroll contido por coluna no Kanban (`balcao-views.css`), componente `CTI_PAGINATION` (`pagination-bar.js`) e paginacao com busca/periodo nos Logs de Auditoria (`audit-service.js`, `view-gestao.js`).
+- **Etapa B (Bancada Enxuta, Historico & Modo Cirurgico):** Renomeacoes **Em Andamento** e **Em Producao**, remocao de Cards/Orcamentos/Aguardando Peca na UI operacional (`view-balcao.js`, modais), Historico paginado com periodo e ordenacao (`os-service.js`) e **Modo Cirurgico** em 2 colunas com filtros por estagio, prioridade e tipo (`surgical-mode.js`).
+- **Etapa C (Super BI & DRE Bento Zero-Scroll):** Graficos SVG com gradientes e animacoes CSS (`bi-charts.js`, `dashboard-svg.js`, `bi-catalog-wpp.css`), layout Bento sem scroll no desktop em janela cheia (`view-bi.js`, `view-bi-widgets.js`) e 4 abas objetivas (`Visao & DRE`, `Precos & Cenarios`, `Comparar & Previsao`, `Oficina & Dados`).
+- **Validacao Final:** `npm run audit` (`<= 600` linhas, zero emojis), `npm test` (`14/14` suites) e `npm run release:zip` atualizados.
+
+---
+
+## Custos Integrados, Otimizacao Zero-Topbar & Faxina (Etapas 1 a 3 - 2026-12-17)
+- **Etapa 1 (Central de Custos, Reposicao, Equipamentos & Fechamento Mensal - 1.5.0):** Migracao `1.5.0` (`equipamentos_manutencao` e `fechamentos_mensais`), `monthly-closing-service.js` e `view-gestao-closing.js` integrando Contas a Pagar por categoria, giro real para reposicao de estoque, manutencao preventiva e fechamento/DRE mensal na aba **Custos & Fechamento**.
+- **Etapa 2 (Otimizacao UI Zero-Topbar / Sidebar-First):** Botoes contextuais **`+ Nova OS`** no Atendimento (`view-dashboard.js`) e Bancada (`view-balcao.js`), faixa discreta `.collapsed-route-bar` ao recolher a sidebar desktop (`app.js`, `shell.css`), barra unica compacta no Catalogo (`view-catalog.js`) e remocao segura de tokens/seletores legados de topbar/HUD (`design-tokens.css`, `shell.css`).
+- **Etapa 3 (Faxina de Codigos Legados):** Removidos handlers e estados mortos (`data-os-wait`, `data-os-approve`, `isOrcamento` em `modal-os-checkin.js`, IDs desktop antigos em `app-shell-helpers.js`), alinhados textos legados (`Em Producao` no Atendimento/Clientes, filtro `Orcamentos` no WhatsApp apenas quando houver saldo legado) e removidos seletores CSS orfaos (`.bi-filter-bar`, `.nps-detractor-banner`, `.disclosure-toggle`, `.show-mobile-only`, `.focus-banner`).
+- **Validacao:** `node --check`, `npm run audit` (`142` arquivos `<= 600` linhas, zero emojis), `npm test` (`14/14` suites aprovadas) e pacote `npm run release:zip` atualizado.

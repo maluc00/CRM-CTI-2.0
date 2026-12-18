@@ -68,6 +68,7 @@ test('Fase 6 - Cofre AES-256-GCM, Espelhamento Nuvem, Auto-Backup no Caixa e Aut
 
   const server = createAppServer({
     dataDir,
+    rootDir: targetRootDir,
     port: 0,
     enforceLanPinOnLoopback: false,
     disableProcessExit: true,
@@ -289,18 +290,16 @@ test('Fase 6 - Cofre AES-256-GCM, Espelhamento Nuvem, Auto-Backup no Caixa e Aut
   // Bloqueia ZIP com path traversal
   const evilZip = buildZipBuffer([{ name: '../fora.txt', data: 'malicioso' }]);
   const evilApply = await gestor.req('POST', '/api/updater/apply', {
-    zip_base64: evilZip.toString('base64'),
-    targetRootDir
+    zip_base64: evilZip.toString('base64')
   });
   assert.equal(evilApply.status, 400);
   assert.equal(evilApply.json.code, 'PATH_TRAVERSAL_BLOQUEADO');
 
-  // Aplica release remota em targetRootDir isolado e valida bloqueio de data/
+  // Aplica release remota em rootDir isolado e valida bloqueio de data/
   const applyRemote = await gestor.req('POST', '/api/updater/apply', {
     download_url: checkGithub.json.download_url,
     expected_sha256: checkGithub.json.sha256,
-    target_version: checkGithub.json.latest_version,
-    targetRootDir
+    target_version: checkGithub.json.latest_version
   });
   assert.equal(applyRemote.status, 200);
   assert.equal(applyRemote.json.ok, true);

@@ -8,7 +8,7 @@
       reader.onerror = () => reject(new Error('Falha ao ler a imagem.'));
       reader.onload = () => {
         const img = new Image();
-        img.onerror = () => reject(new Error('Formato de imagem invalido.'));
+        img.onerror = () => reject(new Error('Formato de imagem inválido.'));
         img.onload = () => {
           let { width, height } = img;
           if (width > maxDim || height > maxDim) {
@@ -27,7 +27,7 @@
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const dataUrl = canvas.toDataURL('image/webp', quality);
           if (!dataUrl.startsWith('data:image/webp')) {
-            return reject(new Error('Navegador nao gerou imagem WebP.'));
+            return reject(new Error('Navegador não gerou imagem WebP.'));
           }
           return resolve(dataUrl);
         };
@@ -51,7 +51,7 @@
 
     ModalManager.open({
       size: 'lg',
-      title: 'Inspecao Fotografica (WebP)',
+      title: 'Inspeção Fotográfica (WebP)',
       subtitle: `${photos.length} foto(s) registrada(s) nesta OS`,
       bodyHtml: `
         <div class="module-actions" style="justify-content:space-between;">

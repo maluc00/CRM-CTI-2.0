@@ -1,11 +1,59 @@
 'use strict';
 
-function roundMoney(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) {
+function parseMoney(value, { allowNegative = true, fallback = undefined } = {}) {
+  const fail = () => {
+    if (fallback !== undefined) return fallback;
     throw new RangeError('Valor monetario invalido.');
+  };
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return fail();
+    const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+    if (!allowNegative && rounded < 0) return fail();
+    return rounded;
   }
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+
+  if (typeof value !== 'string') {
+    if (value === null || value === undefined) return fail();
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fail();
+    const rounded = Math.round((num + Number.EPSILON) * 100) / 100;
+    if (!allowNegative && rounded < 0) return fail();
+    return rounded;
+  }
+
+  let s = value.replace(/\u00A0/g, ' ').replace(/R\$/gi, '').replace(/\s+/g, '').trim();
+  if (!s) return fail();
+  if (!/^[+-]?[\d.,]+$/.test(s)) return fail();
+
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      // Formato PT-BR: 1.250,50
+      if (!/^[+-]?\d{1,3}(\.\d{3})*(,\d+)?$/.test(s) && !/^[+-]?\d+,\d+$/.test(s)) return fail();
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      // Formato EN: 1,250.50
+      if (!/^[+-]?\d{1,3}(,\d{3})*(\.\d+)?$/.test(s) && !/^[+-]?\d+\.\d+$/.test(s)) return fail();
+      s = s.replace(/,/g, '');
+    }
+  } else if (lastComma !== -1) {
+    if ((s.match(/,/g) || []).length > 1) return fail();
+    s = s.replace(',', '.');
+  } else if ((s.match(/\./g) || []).length > 1) {
+    return fail();
+  }
+
+  const num = Number(s);
+  if (!Number.isFinite(num)) return fail();
+  const rounded = Math.round((num + Number.EPSILON) * 100) / 100;
+  if (!allowNegative && rounded < 0) return fail();
+  return rounded;
+}
+
+function roundMoney(value) {
+  return parseMoney(value, { allowNegative: true });
 }
 
 function formatBrl(value) {
@@ -65,6 +113,7 @@ function sanitizeSvg(rawSvg) {
 }
 
 module.exports = {
+  parseMoney,
   roundMoney,
   formatBrl,
   computeLuminance,

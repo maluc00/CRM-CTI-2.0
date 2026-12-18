@@ -37,8 +37,13 @@ function initDatabase(options = {}) {
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
   db.exec(schemaSql);
 
-  const seedSql = fs.readFileSync(seedPath, 'utf8');
-  db.exec(seedSql);
+  const hasBootstrapped = db
+    .prepare("SELECT 1 AS ok FROM configuracoes WHERE chave = 'schema_version' LIMIT 1")
+    .get();
+  if (!hasBootstrapped) {
+    const seedSql = fs.readFileSync(seedPath, 'utf8');
+    db.exec(seedSql);
+  }
 
   const migrationResult = runPendingMigrations(db, options.customMigrations);
 

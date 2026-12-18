@@ -9,6 +9,9 @@ const { runWalMaintenance } = require('./src/db/driver');
 const { createSyncHub } = require('./src/ws/sync-hub');
 const { createAuthService } = require('./src/services/auth-service');
 const { logDiagnostic } = require('./src/services/diagnostic-service');
+const { runScheduledAutoBackupIfDue } = require('./src/services/backup-vault-service');
+const { uploadBackupToCloud } = require('./src/services/cloud-upload-service');
+const { getUpdaterConfig, checkSystemUpdate } = require('./src/services/updater-service');
 const lanService = require('./src/services/lan-service');
 const { securityHeadersMiddleware, gzipCompressionMiddleware } = require('./src/utils/http-security');
 const {
@@ -24,7 +27,8 @@ const {
   OP_COOKIE_NAME,
   createPrivateLanGuard,
   evaluateLanAccess,
-  createAuthContextMiddleware
+  createAuthContextMiddleware,
+  requireOperator
 } = require('./src/middleware/security-middleware');
 const { createIdempotencyMiddleware } = require('./src/middleware/idempotency-middleware');
 const { createAuthRouter } = require('./src/routes/auth-routes');
@@ -165,7 +169,7 @@ function createAppServer(options = {}) {
     res.status(404).json({ error: 'Rota da API nao encontrada.' });
   });
 
-  app.use('/media', express.static(path.join(dataDir, 'media'), {
+  app.use('/media', requireOperator, express.static(path.join(dataDir, 'media'), {
     fallthrough: false,
     etag: true
   }));
@@ -174,10 +178,18 @@ function createAppServer(options = {}) {
   app.use(express.static(publicDir, {
     extensions: ['html'],
     etag: true,
-    lastModified: true
+    lastModified: true,
+    setHeaders: (res, filePath) => {
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else if (/\.woff2$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+      }
+    }
   }));
 
   app.get('/{*splat}', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(publicDir, 'index.html'));
   });
 
@@ -212,6 +224,50 @@ function createAppServer(options = {}) {
   }, options.walMaintenanceMs || WAL_MAINTENANCE_MS);
   if (typeof walTimer.unref === 'function') walTimer.unref();
 
+  let autoBackupTimer = null;
+  let updaterStartupTimer = null;
+  let updaterIntervalTimer = null;
+
+  const bgEnabled = !options.disableBackgroundJobs && options.port !== 0;
+  if (bgEnabled) {
+    const runBgAutoBackup = () => {
+      try {
+        const res = runScheduledAutoBackupIfDue(db, dataDir);
+        if (res && !res.skipped && res.file_path) {
+          uploadBackupToCloud(db, dataDir, { filePath: res.file_path, fileName: res.file_name, folder: 'automaticos' }).catch(() => {});
+        }
+      } catch (_err) {
+        // Nao derruba servidor em falha de backup agendado
+      }
+    };
+    const runBgUpdaterCheck = () => {
+      try {
+        if (!getUpdaterConfig(db).auto_check_on_start) return;
+        checkSystemUpdate(db, options.rootDir || __dirname, { dataDir, stageInBackground: true })
+          .then((res) => {
+            if (res && res.update_available) {
+              syncHub.broadcast('updater:available', {
+                latest_version: res.latest_version,
+                staged: Boolean(res.staged && res.staged.ready)
+              });
+            }
+          })
+          .catch(() => {});
+      } catch (_err) {
+        // Ignora offline
+      }
+    };
+
+    autoBackupTimer = setInterval(runBgAutoBackup, 15 * 60 * 1000);
+    if (typeof autoBackupTimer.unref === 'function') autoBackupTimer.unref();
+
+    updaterStartupTimer = setTimeout(runBgUpdaterCheck, 10000);
+    if (typeof updaterStartupTimer.unref === 'function') updaterStartupTimer.unref();
+
+    updaterIntervalTimer = setInterval(runBgUpdaterCheck, 6 * 3600 * 1000);
+    if (typeof updaterIntervalTimer.unref === 'function') updaterIntervalTimer.unref();
+  }
+
   async function start(port, host) {
     const lanCfg = lanService.getLanConfig(db);
     const targetPort = port !== undefined ? Number(port) : Number(options.port || process.env.PORT || lanCfg.serverPort || 3000);
@@ -229,6 +285,9 @@ function createAppServer(options = {}) {
 
   async function stop() {
     clearInterval(walTimer);
+    if (autoBackupTimer) clearInterval(autoBackupTimer);
+    if (updaterStartupTimer) clearTimeout(updaterStartupTimer);
+    if (updaterIntervalTimer) clearInterval(updaterIntervalTimer);
     authService.sessionStore.clear();
     await syncHub.close();
     await new Promise((resolve) => httpServer.close(() => resolve()));

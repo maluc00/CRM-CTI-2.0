@@ -1,7 +1,13 @@
 'use strict';
 
 const express = require('express');
-const { requireGestao } = require('../middleware/security-middleware');
+const { requireOperator, requireGestao } = require('../middleware/security-middleware');
+const { getDashboardPulse } = require('../services/dashboard-pulse-service');
+const {
+  getOpsAndQualityMetrics,
+  simulateWhatIfScenario,
+  simulateProfitGoalReverse
+} = require('../services/bi-ops-quality-service');
 const {
   getBiDashboard,
   simulatePriceAdjustment,
@@ -37,9 +43,45 @@ function actorFromReq(req) {
 function createBiRouter({ db, rootDir, syncHub }) {
   const router = express.Router();
 
+  router.get('/dashboard/pulse', requireOperator, (req, res, next) => {
+    try {
+      const includeExecutive = req.operator?.perfil === 'GESTAO' || Boolean(req.gestaoElevated);
+      res.json(getDashboardPulse(db, {
+        dominio: req.query?.dominio || 'ALL',
+        includeExecutive
+      }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/bi/dashboard', requireGestao, (req, res, next) => {
     try {
       res.json(getBiDashboard(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/ops-quality', requireGestao, (req, res, next) => {
+    try {
+      res.json(getOpsAndQualityMetrics(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bi/simulate-whatif', requireGestao, (req, res, next) => {
+    try {
+      res.json(simulateWhatIfScenario(db, req.body || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bi/simulate-profit-goal', requireGestao, (req, res, next) => {
+    try {
+      res.json(simulateProfitGoalReverse(db, req.body || {}));
     } catch (err) {
       next(err);
     }

@@ -4,9 +4,17 @@
   const WPP_TABS = [
     { id: 'avisos', label: 'Avisos da Bancada', icon: 'send', gestaoOnly: false, keywords: 'fila avisos prontos orcamentos disparar bancada' },
     { id: 'campanhas', label: 'Campanhas & Retorno', icon: 'users', gestaoOnly: false, keywords: 'campanha pos venda garantia 90d reativacao aniversario' },
-    { id: 'historico', label: 'Historico de Envios', icon: 'list', gestaoOnly: false, keywords: 'historico auditoria mensagens enviadas reenviar' },
+    { id: 'historico', label: 'Histórico de Envios', icon: 'list', gestaoOnly: false, keywords: 'historico auditoria mensagens enviadas reenviar' },
     { id: 'modelos', label: 'Modelos, Tags & API', icon: 'sliders', gestaoOnly: true, keywords: 'templates spintax tags simulador api gateway evolution zapi meta' }
   ];
+
+  const HIST_STATUS_LABELS = {
+    ENVIADO: 'Enviado API',
+    LINK_MANUAL: 'WhatsApp Web',
+    IGNORADO_FIXO: 'Fixo Bloqueado',
+    PENDENTE: 'Pendente',
+    ERRO: 'Erro'
+  };
 
   const TAB_ALIAS_MAP = {
     whatsapp: 'avisos',
@@ -22,7 +30,7 @@
   };
 
   let activeTab = 'avisos';
-  let avisosFilter = 'todos';
+  let avisosFilter = 'prontos';
   let campaignSubTab = 'pos_venda';
   let histSearch = '';
   let histCategory = 'ALL';
@@ -55,17 +63,20 @@
   }
 
   function formatMoney(v) {
-    return `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+    return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
   }
 
   function formatDateBr(iso) {
-    if (!iso) return '-';
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10) : d.toLocaleDateString('pt-BR');
+    return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '-');
   }
 
-  async function triggerDispatch(payload, reload) {
+  function formatDateTimeBr(iso) {
+    return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(iso) : (iso || '-');
+  }
+
+  async function triggerDispatch(payload, reload, btnEl = null) {
     const { Toast } = global.CTI_UI;
+    if (btnEl) btnEl.disabled = true;
     try {
       const res = await global.CTI_API.post('/api/whatsapp/send', payload);
       if (res.dispatched_via === 'WHATSAPP_WEB' || res.dispatched_via === 'WEB_FALLBACK') {
@@ -80,6 +91,7 @@
       reload();
     } catch (err) {
       Toast.show(err.message, 'danger');
+      if (btnEl) btnEl.disabled = false;
     }
   }
 
@@ -91,19 +103,19 @@
     return `
       <div class="segmented" style="margin-bottom:12px;">
         <button type="button" class="segmented-btn ${avisosFilter === 'todos' ? 'is-active' : ''}" data-av-filter="todos">Todos (${avisos.length})</button>
-        <button type="button" class="segmented-btn ${avisosFilter === 'prontos' ? 'is-active' : ''}" data-av-filter="prontos">Oculos Prontos (${prontos.length})</button>
-        <button type="button" class="segmented-btn ${avisosFilter === 'orcamentos' ? 'is-active' : ''}" data-av-filter="orcamentos">Orcamentos (${orcs.length})</button>
+        <button type="button" class="segmented-btn ${avisosFilter === 'prontos' ? 'is-active' : ''}" data-av-filter="prontos">Óculos Prontos (${prontos.length})</button>
+        ${orcs.length > 0 ? `<button type="button" class="segmented-btn ${avisosFilter === 'orcamentos' ? 'is-active' : ''}" data-av-filter="orcamentos">Orçamentos (${orcs.length})</button>` : ''}
       </div>
 
       <section class="card">
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>Tipo & OS</th><th>Cliente</th><th>Peca / Servico</th><th>Total / Saldo</th><th>Status</th><th>Acao</th></tr></thead>
+            <thead><tr><th>Tipo & OS</th><th>Cliente</th><th>Peça / Serviço</th><th>Total / Saldo</th><th>Status</th><th>Ação</th></tr></thead>
             <tbody>
               ${filtered.map((item) => `
                 <tr>
                   <td>
-                    <span class="badge ${item.tipo_aviso === 'pronto' ? 'badge-ok' : 'badge-warn'}">${item.tipo_aviso === 'pronto' ? 'PRONTO' : 'ORCAMENTO'}</span>
+                    <span class="badge ${item.tipo_aviso === 'pronto' ? 'badge-ok' : 'badge-warn'}">${item.tipo_aviso === 'pronto' ? 'PRONTO' : 'ORÇAMENTO'}</span>
                     <div class="mono"><strong>${escapeHtml(item.codigo_os)}</strong></div>
                   </td>
                   <td>
@@ -120,7 +132,7 @@
                   </td>
                   <td>
                     ${item.ja_avisado ? `<span class="badge badge-ok">Avisado ${formatDateBr(item.ultimo_aviso_em)}</span>` : '<span class="badge">Pendente</span>'}
-                    ${item.tipo_aviso === 'pronto' && item.dias_parado > 0 ? `<div class="form-hint">${item.dias_parado}d pronto${item.critico ? ' (Critico)' : ''}</div>` : ''}
+                    ${item.tipo_aviso === 'pronto' && item.dias_parado > 0 ? `<div class="form-hint">${item.dias_parado}d pronto${item.critico ? ' (Crítico)' : ''}</div>` : ''}
                   </td>
                   <td>
                     <button type="button" class="btn btn-sm ${item.is_landline ? '' : 'btn-accent'}" data-send-os="${item.os_id}" data-send-cli="${item.cliente_id}" data-send-gatilho="${item.tipo_aviso === 'orcamento' ? 'ORCAMENTO' : 'AO_MARCAR_PRONTO'}" ${item.is_landline ? 'disabled title="Telefone fixo bloqueado"' : ''}>
@@ -128,16 +140,16 @@
                     </button>
                   </td>
                 </tr>
-              `).join('') || '<tr><td colspan="6" class="form-hint">Nenhuma OS pronta ou orcamento pendente no momento.</td></tr>'}
+              `).join('') || '<tr><td colspan="6" class="form-hint">Nenhuma OS pronta ou orçamento pendente no momento.</td></tr>'}
             </tbody>
           </table>
         </div>
-        <div class="list-cards-mobile">
+        <div class="list-cards-mobile card-pad">
           ${filtered.map((item) => `
             <article class="card list-card">
               <div class="list-card-top">
                 <strong>${escapeHtml(item.codigo_os)} - ${escapeHtml(item.cliente_nome)}</strong>
-                <span class="badge ${item.tipo_aviso === 'pronto' ? 'badge-ok' : 'badge-warn'}">${item.tipo_aviso === 'pronto' ? 'PRONTO' : 'ORCAMENTO'}</span>
+                <span class="badge ${item.tipo_aviso === 'pronto' ? 'badge-ok' : 'badge-warn'}">${item.tipo_aviso === 'pronto' ? 'PRONTO' : 'ORÇAMENTO'}</span>
               </div>
               <p class="form-hint">${escapeHtml(item.marca_modelo)} | ${formatMoney(item.saldo_devedor)} saldo</p>
               <div class="list-card-actions">
@@ -146,7 +158,7 @@
                 </button>
               </div>
             </article>
-          `).join('')}
+          `).join('') || '<div class="empty-state"><span>Nenhuma OS pronta ou orçamento pendente no momento.</span></div>'}
         </div>
       </section>
     `;
@@ -154,9 +166,9 @@
 
   function renderCampanhasTabHtml(campanhas, escapeHtml) {
     const subs = [
-      ['pos_venda', `Pos-Venda (${(campanhas.pos_venda || []).length})`],
+      ['pos_venda', `Avaliação Pós-Entrega (${(campanhas.pos_venda || []).length})`],
       ['garantia', `Fim Garantia (${(campanhas.garantia || []).length})`],
-      ['reativacao', `Reativacao 180d+ (${(campanhas.reativacao || []).length})`],
+      ['reativacao', `Reativação 180d+ (${(campanhas.reativacao || []).length})`],
       ['aniversario', `Aniversariantes (${(campanhas.aniversario || []).length})`]
     ];
     const list = campanhas[campaignSubTab] || [];
@@ -184,20 +196,20 @@
                   ${campaignSubTab === 'pos_venda' ? `${c.dias_apos_entrega}d entrega` : ''}
                   ${campaignSubTab === 'garantia' ? `Restam ${c.dias_restantes_garantia}d` : ''}
                   ${campaignSubTab === 'reativacao' ? `${c.dias_inativo}d inativo` : ''}
-                  ${campaignSubTab === 'aniversario' ? (c.hoje ? 'Hoje!' : escapeHtml(c.data_nascimento || '')) : ''}
+                  ${campaignSubTab === 'aniversario' ? (c.hoje ? 'Hoje!' : escapeHtml(formatDateBr(c.data_nascimento))) : ''}
                 </span>
               </div>
               <p class="form-hint mono" style="margin-top:6px;">${escapeHtml(c.telefone_fmt)} ${c.is_landline ? '(Fixo)' : ''}</p>
               ${c.marca_modelo ? `<p class="form-hint">${escapeHtml(c.marca_modelo)} (${escapeHtml(c.codigo_os || '')})</p>` : ''}
             </div>
             <div class="list-card-top">
-              <span class="form-hint">${c.ja_avisado ? 'Ja contatado nos ultimos 30d' : 'Oportunidade ativa'}</span>
-              <button type="button" class="btn btn-sm btn-accent" data-send-os="${c.os_id || ''}" data-send-cli="${c.cliente_id}" data-send-gatilho="${gatilhoMap[campaignSubTab]}" ${c.is_landline ? 'disabled' : ''}>
+              <span class="form-hint">${c.ja_avisado ? 'Já contatado nos últimos 30d' : 'Oportunidade ativa'}</span>
+              <button type="button" class="btn btn-sm btn-accent" data-send-os="${c.os_id || ''}" data-send-cli="${c.cliente_id}" data-send-gatilho="${gatilhoMap[campaignSubTab]}" ${c.is_landline ? 'disabled title="Telefone fixo bloqueado"' : ''}>
                 Chamar no WPP
               </button>
             </div>
           </article>
-        `).join('') || '<div class="card card-pad"><p class="form-hint">Nenhum cliente elegivel nesta campanha no momento.</p></div>'}
+        `).join('') || '<div class="card card-pad"><p class="form-hint">Nenhum cliente elegível nesta campanha no momento.</p></div>'}
       </section>
     `;
   }
@@ -207,13 +219,13 @@
       <section class="card card-pad" style="margin-bottom:14px;">
         <div class="grid-2">
           <div class="form-group">
-            <label class="form-label" for="wpp-hist-search">Buscar no Historico</label>
-            <input id="wpp-hist-search" class="form-control" type="text" value="${escapeHtml(histSearch)}" placeholder="Cliente, telefone, OS ou trecho da mensagem..." />
+            <label class="form-label" for="wpp-hist-search">Buscar no Histórico</label>
+            <input id="wpp-hist-search" class="form-control" type="search" value="${escapeHtml(histSearch)}" placeholder="Cliente, telefone, OS ou trecho da mensagem..." />
           </div>
           <div class="form-group">
             <label class="form-label" for="wpp-hist-cat">Filtrar Categoria</label>
             <select id="wpp-hist-cat" class="form-select">
-              ${[['ALL', 'Todas'], ['PRONTO', 'Pronto Retirada'], ['ORCAMENTO', 'Orcamentos'], ['POS_ENTREGA', 'Pos-Venda'], ['GARANTIA', 'Fim de Garantia'], ['REATIVACAO', 'Reativacao'], ['ANIVERSARIANTE', 'Aniversario'], ['IGNORADO_FIXO', 'Fixos Bloqueados']].map(([v, l]) => `
+              ${[['ALL', 'Todas'], ['PRONTO', 'Pronto Retirada'], ['ORCAMENTO', 'Orçamentos'], ['POS_ENTREGA', 'Pós-Venda'], ['GARANTIA', 'Fim de Garantia'], ['REATIVACAO', 'Reativação'], ['ANIVERSARIANTE', 'Aniversário'], ['IGNORADO_FIXO', 'Fixos Bloqueados']].map(([v, l]) => `
                 <option value="${v}" ${histCategory === v ? 'selected' : ''}>${l}</option>
               `).join('')}
             </select>
@@ -224,20 +236,33 @@
       <section class="card">
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>Status</th><th>Cliente / OS</th><th>Telefone</th><th>Mensagem</th><th>Data</th><th>Acao</th></tr></thead>
+            <thead><tr><th>Status</th><th>Cliente / OS</th><th>Telefone</th><th>Mensagem</th><th>Data</th><th>Ação</th></tr></thead>
             <tbody>
               ${histItems.map((h) => `
                 <tr>
-                  <td><span class="badge ${h.status_envio === 'IGNORADO_FIXO' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(h.status_envio)}</span></td>
+                  <td><span class="badge ${h.status_envio === 'IGNORADO_FIXO' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(HIST_STATUS_LABELS[h.status_envio] || h.status_envio)}</span></td>
                   <td><strong>${escapeHtml(h.cliente_nome)}</strong><div class="form-hint mono">${escapeHtml(h.codigo_os || h.categoria)}</div></td>
                   <td class="mono">${escapeHtml(h.telefone_fmt)}</td>
                   <td class="form-hint">${escapeHtml(h.mensagem_renderizada)}</td>
-                  <td class="mono">${formatDateBr(h.enviado_em || h.criado_em)}</td>
+                  <td class="mono">${escapeHtml(formatDateTimeBr(h.enviado_em || h.criado_em))}</td>
                   <td>${h.wa_url ? `<a class="btn btn-sm" href="${escapeHtml(h.wa_url)}" target="_blank" rel="noopener">Reabrir</a>` : '<span class="form-hint">-</span>'}</td>
                 </tr>
               `).join('') || '<tr><td colspan="6" class="form-hint">Nenhum disparo encontrado para este filtro.</td></tr>'}
             </tbody>
           </table>
+        </div>
+        <div class="list-cards-mobile card-pad">
+          ${histItems.map((h) => `
+            <article class="card list-card">
+              <div class="list-card-top">
+                <strong>${escapeHtml(h.cliente_nome)}</strong>
+                <span class="badge ${h.status_envio === 'IGNORADO_FIXO' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(HIST_STATUS_LABELS[h.status_envio] || h.status_envio)}</span>
+              </div>
+              <p class="form-hint mono">${escapeHtml(h.codigo_os || h.categoria)} | ${escapeHtml(h.telefone_fmt)} | ${escapeHtml(formatDateTimeBr(h.enviado_em || h.criado_em))}</p>
+              <p class="form-hint">${escapeHtml(h.mensagem_renderizada)}</p>
+              ${h.wa_url ? `<div class="list-card-actions"><a class="btn btn-sm" href="${escapeHtml(h.wa_url)}" target="_blank" rel="noopener">Reabrir no WhatsApp</a></div>` : ''}
+            </article>
+          `).join('') || '<div class="empty-state"><span>Nenhum disparo encontrado para este filtro.</span></div>'}
         </div>
       </section>
     `;
@@ -250,7 +275,9 @@
     const visibleTabs = WPP_TABS.filter((t) => !t.gestaoOnly || isGestao);
     if (!visibleTabs.some((t) => t.id === activeTab)) activeTab = 'avisos';
 
-    container.innerHTML = `<div class="card card-pad"><p class="form-hint">Carregando central WhatsApp & CRM...</p></div>`;
+    if (!ctx.silent || !container.querySelector('#wpp-hub-body')) {
+      container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando central WhatsApp & CRM...');
+    }
 
     try {
       const overviewPromise = global.CTI_API.get('/api/whatsapp/overview');
@@ -262,33 +289,27 @@
         : [Promise.resolve(null), Promise.resolve(null)];
 
       const [overview, histRes, cfgRes, tplRes] = await Promise.all([overviewPromise, histPromise, ...gestaoCalls]);
-      const cadence = overview.cadence || { nivel: 'seguro', titulo: 'Cadencia Segura', total_recente: 0 };
+      const cadence = overview.cadence || { nivel: 'seguro', titulo: 'Cadência Segura', total_recente: 0 };
       const cadenceCls = cadence.nivel === 'pausa' ? 'is-danger' : (cadence.nivel === 'alerta' ? 'is-warn' : 'is-safe');
 
       container.innerHTML = `
-        <div class="module-header">
-          <div>
-            <p class="eyebrow">${isGestao ? 'Modo Gestao & Balcao' : 'Modo Balcao'} - WhatsApp Ativo (F3)</p>
-            <h1 class="module-title">WhatsApp & Disparo de Mensagens</h1>
-            <p class="module-subtitle">Fila viva de bancada, campanhas automaticas de retorno, historico e estudio Spintax com API REST ou WhatsApp Web.</p>
-          </div>
+        <div class="module-toolbar">
+          <nav class="settings-hub-tabs" style="margin-bottom:0;" aria-label="Seções WhatsApp">
+            ${visibleTabs.map((t) => `
+              <button type="button" class="settings-hub-tab ${activeTab === t.id ? 'is-active' : ''}" data-wpp-tab="${t.id}">
+                <span class="icon">${icon(t.icon)}</span><span>${escapeHtml(t.label)}</span>
+              </button>
+            `).join('')}
+          </nav>
           <div class="module-actions">
-            <span class="wpp-cadence-pill ${cadenceCls}" title="Envios nos ultimos 2 minutos">
+            <span class="wpp-cadence-pill ${cadenceCls}" title="Envios nos últimos 2 minutos">
               <span>${escapeHtml(cadence.titulo)}</span>
               <span class="mono">(${cadence.total_recente}/5)</span>
             </span>
             <span class="badge ${overview.api_status?.enabled ? 'badge-ok' : ''}">${overview.api_status?.enabled ? `API ${escapeHtml(overview.api_status.provider)}` : 'WhatsApp Web 1-Clique'}</span>
-            ${isGestao ? `<button type="button" class="btn btn-sm" id="btn-run-rulers">Executar 6 Reguas</button>` : ''}
+            ${isGestao ? `<button type="button" class="btn btn-sm" id="btn-run-rulers">Executar 6 Réguas</button>` : ''}
           </div>
         </div>
-
-        <nav class="settings-hub-tabs" aria-label="Secoes WhatsApp">
-          ${visibleTabs.map((t) => `
-            <button type="button" class="settings-hub-tab ${activeTab === t.id ? 'is-active' : ''}" data-wpp-tab="${t.id}">
-              <span class="icon">${icon(t.icon)}</span><span>${escapeHtml(t.label)}</span>
-            </button>
-          `).join('')}
-        </nav>
 
         <div id="wpp-hub-body"></div>
       `;
@@ -316,13 +337,16 @@
           reload();
         });
       }
-      container.querySelector('#btn-run-rulers')?.addEventListener('click', async () => {
+      const runRulersBtn = container.querySelector('#btn-run-rulers');
+      runRulersBtn?.addEventListener('click', async () => {
+        runRulersBtn.disabled = true;
         try {
           const res = await global.CTI_API.post('/api/whatsapp/run-rulers', {});
-          Toast.show(`6 Reguas: ${res.enfileirados} enfileirados (${res.ignorados_fixo} fixos bloqueados).`, 'ok');
+          Toast.show(`6 Réguas: ${res.enfileirados} enfileirados (${res.ignorados_fixo} fixos bloqueados).`, 'ok');
           reload();
         } catch (err) {
           Toast.show(err.message, 'danger');
+          runRulersBtn.disabled = false;
         }
       });
 
@@ -339,13 +363,23 @@
             os_id: osRaw ? Number(osRaw) : null,
             cliente_id: Number(b.getAttribute('data-send-cli')),
             gatilho: b.getAttribute('data-send-gatilho')
-          }, reload);
+          }, reload, b);
         });
       }
 
       const histInput = bodyEl.querySelector('#wpp-hist-search');
       if (histInput) {
-        histInput.addEventListener('change', () => { histSearch = histInput.value.trim(); reload(); });
+        if (ctx._focusHistSearch) {
+          histInput.focus();
+          const len = histInput.value.length;
+          histInput.setSelectionRange(len, len);
+        }
+        let histTimer = null;
+        histInput.addEventListener('input', () => {
+          histSearch = histInput.value.trim();
+          clearTimeout(histTimer);
+          histTimer = setTimeout(() => renderWhatsappHub(container, { ...ctx, silent: true, _focusHistSearch: true }), 220);
+        });
       }
       const histSel = bodyEl.querySelector('#wpp-hist-cat');
       if (histSel) {

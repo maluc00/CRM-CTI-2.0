@@ -5,11 +5,41 @@
     activeTab: 'vault'
   };
 
+  const KIND_LABELS = {
+    SQLITE_FULL: 'Banco Completo',
+    FULL_WITH_MEDIA: 'Completo + Fotos',
+    MEDIA_DELTA: 'Mídia Incremental'
+  };
+
+  const KEY_MODE_LABELS = {
+    AUTO: 'Automático',
+    USER: 'Senha Mestra'
+  };
+
   function formatBytes(bytes) {
     const val = Number(bytes || 0);
     if (val < 1024) return `${val} B`;
-    if (val < 1024 * 1024) return `${(val / 1024).toFixed(1)} KB`;
-    return `${(val / (1024 * 1024)).toFixed(2)} MB`;
+    if (val < 1024 * 1024) return `${(val / 1024).toFixed(1).replace('.', ',')} KB`;
+    return `${(val / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+  }
+
+  function formatLocalDateTime(iso) {
+    if (!iso) return '-';
+    const dt = new Date(iso);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+    return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(iso) : String(iso).slice(0, 16);
+  }
+
+  async function withBtnLock(btn, fn) {
+    if (!btn) return fn();
+    btn.disabled = true;
+    try {
+      return await fn();
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function readFileAsBase64(file) {
@@ -41,7 +71,7 @@
   async function renderCofreView(container, opts = {}) {
     const { escapeHtml, Toast, ActionDialog } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
-    container.innerHTML = `<div class="card card-pad"><p class="form-hint">Carregando Cofre AES-256-GCM e central de atualizacoes...</p></div>`;
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando Cofre AES-256-GCM, nuvem e atualizações...');
 
     try {
       const [vaultData, updaterData] = await Promise.all([
@@ -51,6 +81,9 @@
 
       const cfg = vaultData.config || {};
       const backups = vaultData.backups || [];
+      const folders = vaultData.folders || { automaticos: 0, manuais: 0 };
+      const weekly = vaultData.weekly_reminder || {};
+      const cloudCfg = vaultData.cloud_config || { provider: 'NONE' };
       const mediaStats = vaultData.media_stats || {};
       const cloudWarn = cfg.cloud_sync_warning || {};
       const lastCheck = updaterData.last_check || null;
@@ -62,19 +95,19 @@
             <span class="icon">${icon('database')}</span><span>Cofre & Nuvem</span>
           </button>
           <button type="button" class="btn ${state.activeTab === 'updater' ? 'btn-accent' : ''}" data-vault-tab="updater">
-            <span class="icon">${icon('refresh')}</span><span>Atualizacoes (Git / ZIP)</span>
+            <span class="icon">${icon('refresh')}</span><span>Atualizações (Git / ZIP)</span>
           </button>
         </div>
       `;
 
       const headerHtml = opts.embedded
-        ? `<div class="settings-subbar"><h2 class="settings-subbar-title">Cofre AES-256-GCM, Nuvem & Atualizacoes Git</h2>${tabButtonsHtml}</div>`
+        ? `<div class="settings-subbar"><h2 class="settings-subbar-title">Cofre Duplo AES-256-GCM, Nuvem & Atualizações</h2>${tabButtonsHtml}</div>`
         : `
           <div class="module-header">
             <div>
-              <p class="eyebrow">Modo Gestao - Continuidade & Atualizacoes</p>
-              <h1 class="module-title">Cofre AES-256-GCM, Nuvem & Atualizacoes Git</h1>
-              <p class="module-subtitle">Backups criptografados com espelho em pasta sincronizada (Drive/OneDrive) e atualizador seguro que preserva data/.</p>
+              <p class="eyebrow">Modo Gestão - Continuidade & Atualizações</p>
+              <h1 class="module-title">Cofre Duplo AES-256-GCM, Nuvem & Atualizações</h1>
+              <p class="module-subtitle">Backups automáticos leves em pasta separada, backups completos com fotos e nuvem S3/R2, WebDAV ou Pasta Espelho.</p>
             </div>
             ${tabButtonsHtml}
           </div>
@@ -82,7 +115,9 @@
 
       container.innerHTML = `
         ${headerHtml}
-        ${state.activeTab === 'vault' ? renderVaultTabHtml(cfg, backups, mediaStats, cloudWarn, escapeHtml, icon) : renderUpdaterTabHtml(updaterData, lastCheck, history, escapeHtml, icon)}
+        ${state.activeTab === 'vault'
+          ? renderVaultTabHtml(cfg, backups, folders, weekly, cloudCfg, mediaStats, cloudWarn, escapeHtml, icon)
+          : global.CTI_VIEW_GESTAO_UPDATER.renderUpdaterTabHtml(updaterData, lastCheck, history, escapeHtml, icon)}
       `;
 
       for (const tabBtn of container.querySelectorAll('[data-vault-tab]')) {
@@ -94,62 +129,91 @@
 
       const rerender = () => renderCofreView(container, opts);
       if (state.activeTab === 'vault') {
-        bindVaultEvents(container, cfg, Toast, ActionDialog, rerender);
+        bindVaultEvents(container, cfg, cloudCfg, Toast, ActionDialog, rerender);
       } else {
-        bindUpdaterEvents(container, lastCheck, Toast, ActionDialog, rerender);
+        global.CTI_VIEW_GESTAO_UPDATER.bindUpdaterEvents(container, {
+          updaterData,
+          weeklyReminder: weekly,
+          keyMode: cfg.key_mode || 'AUTO',
+          askVaultPassword: askVaultPasswordIfNeeded,
+          Toast,
+          ActionDialog,
+          rerender
+        });
       }
     } catch (err) {
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }
 
-  function renderVaultTabHtml(cfg, backups, mediaStats, cloudWarn, escapeHtml, icon) {
+  function renderVaultTabHtml(cfg, backups, folders, weekly, cloudCfg, mediaStats, cloudWarn, escapeHtml, icon) {
+    const cloudLabel = cloudCfg.provider === 'S3'
+      ? `S3/R2 (${cloudCfg.bucket || 'sem bucket'})`
+      : (cloudCfg.provider === 'WEBDAV' ? 'WebDAV Direto' : (cfg.mirror_dir ? 'Pasta Espelho' : 'Não definido'));
+
     return `
       ${cloudWarn.active ? `
-        <div class="card card-pad" style="border-color: var(--warning); margin-bottom: 16px;">
-          <strong>Aviso de Sincronizacao em Nuvem Detectado (${escapeHtml(cloudWarn.provider || 'cloud')})</strong>
+        <div class="card card-pad" style="border-color: var(--status-warn); margin-bottom: 16px;">
+          <strong>Aviso de Sincronização em Nuvem Detectado (${escapeHtml(cloudWarn.provider || 'cloud')})</strong>
           <p class="form-hint" style="margin-top:4px;">${escapeHtml(cloudWarn.message)}</p>
+        </div>
+      ` : ''}
+
+      ${weekly.due ? `
+        <div class="card card-pad" style="border-color: var(--status-warn); margin-bottom: 16px;">
+          <div class="list-card-top">
+            <div>
+              <strong>Lembrete Semanal: Faça o Backup Completo (Banco + Fotos)</strong>
+              <p class="form-hint" style="margin-top:4px;">
+                ${weekly.last_complete_at ? `Último backup completo há ${weekly.days_since_last} dia(s) (recomendado a cada ${weekly.recommended_days} dias).` : 'Nenhum backup completo com fotos foi gerado ainda.'}
+              </p>
+            </div>
+            <button type="button" class="btn btn-accent btn-sm" id="btn-vault-complete-banner">Gerar Completo Agora</button>
+          </div>
         </div>
       ` : ''}
 
       <section class="kpi-grid" style="margin-bottom:16px;">
         <div class="card card-pad">
-          <p class="eyebrow">Backups no Cofre</p>
-          <strong class="kpi-value">${backups.length}</strong>
-          <span class="form-hint">Retencao: ${cfg.retention_count} snapshots</span>
+          <p class="eyebrow">Automáticos (Leve s/ Fotos)</p>
+          <strong class="kpi-value mono">${folders.automaticos || 0}</strong>
+          <span class="form-hint">A cada ${cfg.auto_backup_interval_hours || 0}h + fechamento caixa</span>
         </div>
         <div class="card card-pad">
-          <p class="eyebrow">Espelho Nuvem (Opcao A)</p>
-          <strong class="kpi-value">${cfg.mirror_dir ? 'Ativo' : 'Nao definido'}</strong>
-          <span class="form-hint mono">${escapeHtml(cfg.mirror_dir || 'Configure Google Drive / OneDrive abaixo')}</span>
+          <p class="eyebrow">Manuais (Completos / DB)</p>
+          <strong class="kpi-value mono">${folders.manuais || 0}</strong>
+          <span class="form-hint">${weekly.last_complete_at ? `Último completo: há ${weekly.days_since_last}d` : 'Sem completo ainda'}</span>
+        </div>
+        <div class="card card-pad">
+          <p class="eyebrow">Nuvem & Espelho</p>
+          <strong class="kpi-value">${escapeHtml(cloudLabel)}</strong>
+          <span class="form-hint mono">${escapeHtml(cfg.mirror_dir || cloudCfg.endpoint || 'Configure abaixo')}</span>
         </div>
         <div class="card card-pad">
           <p class="eyebrow">Fotos WebP Ativas</p>
           <strong class="kpi-value">${mediaStats.total_fotos || 0}</strong>
-          <span class="form-hint">${formatBytes(mediaStats.total_bytes || 0)} (reciclagem: ${cfg.recycle_months}m)</span>
-        </div>
-        <div class="card card-pad">
-          <p class="eyebrow">Criptografia & Caixa</p>
-          <strong class="kpi-value">${escapeHtml(cfg.key_mode || 'AUTO')}</strong>
-          <span class="form-hint">Auto-backup fechamento: ${cfg.auto_backup_on_cash_close ? 'Ligado' : 'Desligado'}</span>
+          <span class="form-hint">${formatBytes(mediaStats.total_bytes || 0)} | Criptografia ${escapeHtml(cfg.key_mode || 'AUTO')}</span>
         </div>
       </section>
 
       <section class="card card-pad" style="margin-bottom:16px;">
         <div class="list-card-top">
           <div>
-            <h2 class="modal-title">Acoes Imediatas do Cofre</h2>
-            <p class="form-hint">Gere um snapshot atomico VACUUM INTO em segundos e replique na sua pasta de nuvem.</p>
+            <h2 class="modal-title">Ações Imediatas do Cofre</h2>
+            <p class="form-hint">Backup Completo junta banco + todas as fotos na pasta manuais/. Backup Rápido salva apenas o banco.</p>
           </div>
           <div class="module-actions">
-            <button type="button" class="btn btn-accent" id="btn-vault-lightning">
-              <span class="icon">${icon('bolt')}</span><span>Backup Relampago + Espelhar</span>
+            <button type="button" class="btn btn-accent" id="btn-vault-complete">
+              <span class="icon">${icon('database')}</span><span>Backup Completo (Banco + Fotos)</span>
+            </button>
+            <button type="button" class="btn" id="btn-vault-lightning">
+              <span class="icon">${icon('bolt')}</span><span>Backup Rápido (Só Banco)</span>
             </button>
             <button type="button" class="btn" id="btn-vault-media">
-              <span class="icon">${icon('cloud')}</span><span>Backup Midia Incremental</span>
+              <span class="icon">${icon('cloud')}</span><span>Mídia Incremental</span>
             </button>
             <button type="button" class="btn" id="btn-vault-recycle">
-              <span class="icon">${icon('refresh')}</span><span>Reciclar Fotos Antigas</span>
+              <span class="icon">${icon('refresh')}</span><span>Reciclar Antigas</span>
             </button>
           </div>
         </div>
@@ -157,79 +221,134 @@
 
       <section class="grid-2" style="margin-bottom:16px;">
         <div class="card card-pad">
-          <h2 class="modal-title" style="margin-bottom:10px;">Configuracao de Espelho & Seguranca</h2>
+          <h2 class="modal-title" style="margin-bottom:10px;">Regras Locais & Pasta Espelho</h2>
           <form id="form-vault-cfg" class="auth-form">
             <div class="form-group">
-              <label class="form-label" for="vault-mirror-dir">Pasta Espelho Nuvem (Drive / OneDrive / Pendrive)</label>
+              <label class="form-label" for="vault-mirror-dir">Pasta Espelho (Google Drive Desktop / OneDrive / Pendrive)</label>
               <input id="vault-mirror-dir" class="form-control mono" type="text" value="${escapeHtml(cfg.mirror_dir || '')}" placeholder="Ex: C:\\Users\\...\\Google Drive\\CTI_Backups" />
             </div>
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label" for="vault-retention">Retencao DB (arquivos)</label>
+                <label class="form-label" for="vault-auto-hours">Backup automático a cada (horas, 0=off)</label>
+                <input id="vault-auto-hours" class="form-control mono" type="number" min="0" max="24" value="${Number(cfg.auto_backup_interval_hours ?? 4)}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="vault-weekly-days">Lembrete completo (dias)</label>
+                <input id="vault-weekly-days" class="form-control mono" type="number" min="1" max="30" value="${Number(cfg.weekly_full_reminder_days ?? 7)}" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="vault-retention">Retenção DB (arquivos)</label>
                 <input id="vault-retention" class="form-control mono" type="number" min="3" max="90" value="${Number(cfg.retention_count || 15)}" />
               </div>
               <div class="form-group">
-                <label class="form-label" for="vault-recycle-months">Reciclar fotos apos (meses)</label>
+                <label class="form-label" for="vault-recycle-months">Reciclar fotos (meses)</label>
                 <input id="vault-recycle-months" class="form-control mono" type="number" min="1" max="60" value="${Number(cfg.recycle_months || 6)}" />
               </div>
             </div>
             <div class="list-card-top">
-              <div>
-                <strong>Auto-backup + espelho ao fechar o Caixa</strong>
-                <p class="form-hint">Garante copia diaria segura no final do expediente.</p>
-              </div>
+              <strong>Auto-backup ao fechar o Caixa</strong>
               <label class="switch">
                 <input type="checkbox" id="vault-auto-close" ${cfg.auto_backup_on_cash_close ? 'checked' : ''} />
                 <span class="switch-track"></span>
               </label>
             </div>
             <div class="form-group">
-              <label class="form-label" for="vault-master-pwd">Nova Senha Mestra (opcional, min. 6 chars)</label>
-              <input id="vault-master-pwd" class="form-control" type="password" placeholder="${cfg.has_master_password ? 'Ja configurada (deixe em branco para manter)' : 'Modo AUTO ativo (chave selada local)'}" />
+              <label class="form-label" for="vault-master-pwd">Nova Senha Mestra (opcional, mín. 6 chars)</label>
+              <input id="vault-master-pwd" class="form-control" type="password" placeholder="${cfg.has_master_password ? 'Já configurada (deixe vazio para manter)' : 'Modo AUTO ativo (chave selada)'}" />
             </div>
             <div class="module-actions">
-              <button type="submit" class="btn btn-accent">Salvar Configuracoes do Cofre</button>
-              ${cfg.has_master_password ? '<button type="button" class="btn" id="btn-vault-clear-pwd">Voltar para Chave AUTO</button>' : ''}
+              <button type="submit" class="btn btn-accent">Salvar Regras do Cofre</button>
+              ${cfg.has_master_password ? '<button type="button" class="btn" id="btn-vault-clear-pwd">Voltar para AUTO</button>' : ''}
             </div>
           </form>
         </div>
 
         <div class="card card-pad">
-          <h2 class="modal-title" style="margin-bottom:10px;">Restaurar de Arquivo Externo (.ctibkp)</h2>
-          <p class="form-hint" style="margin-bottom:12px;">
-            Antes de restaurar qualquer snapshot, o sistema valida a tag AES-256-GCM, executa integrity_check e cria automaticamente um backup preventivo (pre-restore) do banco atual.
-          </p>
-          <div class="form-group">
-            <label class="form-label" for="vault-restore-file">Selecionar arquivo .ctibkp</label>
-            <input id="vault-restore-file" class="form-control" type="file" accept=".ctibkp" />
+          <h2 class="modal-title" style="margin-bottom:10px;">Nuvem Direta (S3/R2 ou WebDAV)</h2>
+          <form id="form-cloud-cfg" class="auth-form">
+            <div class="form-group">
+              <label class="form-label" for="cloud-provider">Provedor de Nuvem Direta</label>
+              <select id="cloud-provider" class="form-select">
+                <option value="NONE" ${cloudCfg.provider === 'NONE' ? 'selected' : ''}>Desativado (usar apenas Pasta Espelho)</option>
+                <option value="S3" ${cloudCfg.provider === 'S3' ? 'selected' : ''}>S3 Compatível (Cloudflare R2 / Backblaze B2 / AWS / MinIO)</option>
+                <option value="WEBDAV" ${cloudCfg.provider === 'WEBDAV' ? 'selected' : ''}>WebDAV (Nextcloud / pCloud / OwnCloud)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cloud-endpoint">Endpoint HTTPS (ou http://localhost para teste)</label>
+              <input id="cloud-endpoint" class="form-control mono" type="text" value="${escapeHtml(cloudCfg.endpoint || '')}" placeholder="Ex: https://<id>.r2.cloudflarestorage.com" />
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="cloud-bucket">Bucket (S3) / Pasta</label>
+                <input id="cloud-bucket" class="form-control mono" type="text" value="${escapeHtml(cloudCfg.bucket || '')}" placeholder="cti-pro-backups" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="cloud-prefix">Subpasta (Prefixo)</label>
+                <input id="cloud-prefix" class="form-control mono" type="text" value="${escapeHtml(cloudCfg.prefix || 'cti-backups')}" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="cloud-user">Access Key ID / Usuário WebDAV</label>
+                <input id="cloud-user" class="form-control mono" type="text" value="${escapeHtml(cloudCfg.access_key_or_user || '')}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="cloud-secret">Secret Key / Senha WebDAV</label>
+                <input id="cloud-secret" class="form-control" type="password" placeholder="${cloudCfg.has_secret ? 'Salva e selada (vazio mantém)' : 'Informe a chave/senha'}" />
+              </div>
+            </div>
+            <div class="list-card-top">
+              <span>Enviar também backups automáticos leves</span>
+              <label class="switch"><input type="checkbox" id="cloud-up-auto" ${cloudCfg.auto_upload_automaticos ? 'checked' : ''} /><span class="switch-track"></span></label>
+            </div>
+            <div class="module-actions">
+              <button type="button" class="btn" id="btn-cloud-test">Testar Conexão</button>
+              <button type="submit" class="btn btn-accent">Salvar Nuvem</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="card card-pad" style="margin-bottom:16px;">
+        <div class="list-card-top" style="flex-wrap:wrap; gap:12px;">
+          <div>
+            <h2 class="modal-title">Restaurar de Arquivo Externo (.ctibkp)</h2>
+            <p class="form-hint">Aceita backup rápido (só banco) ou completo (banco + fotos). Cria backup preventivo antes.</p>
           </div>
-          <button type="button" class="btn btn-danger" id="btn-vault-restore-upload">
-            <span class="icon">${icon('upload')}</span><span>Validar e Restaurar Arquivo</span>
-          </button>
+          <div class="module-actions">
+            <input id="vault-restore-file" class="form-control" style="max-width:280px;" type="file" accept=".ctibkp" />
+            <button type="button" class="btn btn-danger" id="btn-vault-restore-upload">
+              <span class="icon">${icon('upload')}</span><span>Validar e Restaurar</span>
+            </button>
+          </div>
         </div>
       </section>
 
       <section class="card card-pad">
-        <h2 class="modal-title" style="margin-bottom:10px;">Snapshots Disponiveis no Cofre (${backups.length})</h2>
+        <h2 class="modal-title" style="margin-bottom:10px;">Snapshots no Cofre (${backups.length})</h2>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>Arquivo</th><th>Tipo</th><th>Tag / Modo</th><th>Tamanho</th><th>Data/Hora</th><th>Acoes</th></tr></thead>
+            <thead><tr><th>Arquivo</th><th>Pasta</th><th>Tipo</th><th>Modo</th><th>Tamanho</th><th>Data/Hora</th><th>Ações</th></tr></thead>
             <tbody>
               ${backups.map((b) => `
                 <tr>
                   <td class="mono"><strong>${escapeHtml(b.file_name)}</strong></td>
-                  <td><span class="badge">${escapeHtml(b.kind)}</span></td>
-                  <td><span class="badge ${b.key_mode === 'USER' ? 'badge-accent' : ''}">${escapeHtml(b.tag || '-')} / ${escapeHtml(b.key_mode)}</span></td>
+                  <td><span class="badge ${b.folder === 'manuais' ? 'badge-accent' : ''}">${escapeHtml(b.folder || 'raiz')}</span></td>
+                  <td><span class="badge">${escapeHtml(KIND_LABELS[b.kind] || b.kind)}</span></td>
+                  <td><span class="badge ${b.key_mode === 'USER' ? 'badge-accent' : ''}">${escapeHtml(KEY_MODE_LABELS[b.key_mode] || b.key_mode)}</span></td>
                   <td class="mono">${formatBytes(b.size_bytes)}</td>
-                  <td class="mono">${escapeHtml(String(b.mtime_iso || '').replace('T', ' ').slice(0, 19))}</td>
+                  <td class="mono">${escapeHtml(formatLocalDateTime(b.mtime_iso))}</td>
                   <td>
                     <div class="module-actions">
                       <a class="btn btn-sm" href="/api/vault/download/${encodeURIComponent(b.file_name)}">Baixar</a>
-                      ${b.kind === 'SQLITE_FULL' ? `<button type="button" class="btn btn-sm btn-danger" data-restore-file="${escapeHtml(b.file_name)}" data-key-mode="${escapeHtml(b.key_mode)}">Restaurar</button>` : ''}
+                      ${(b.kind === 'SQLITE_FULL' || b.kind === 'FULL_WITH_MEDIA') ? `<button type="button" class="btn btn-sm btn-danger" data-restore-file="${escapeHtml(b.file_name)}" data-key-mode="${escapeHtml(b.key_mode)}">Restaurar</button>` : ''}
                     </div>
                   </td>
                 </tr>
-              `).join('') || '<tr><td colspan="6" class="form-hint">Nenhum snapshot gerado ainda.</td></tr>'}
+              `).join('') || '<tr><td colspan="7" class="form-hint">Nenhum snapshot gerado ainda.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -238,154 +357,79 @@
             <article class="card list-card">
               <div class="list-card-top">
                 <strong class="mono">${escapeHtml(b.file_name)}</strong>
-                <span class="badge">${escapeHtml(b.key_mode)}</span>
+                <span class="badge">${escapeHtml(b.folder || 'raiz')}</span>
               </div>
-              <p class="form-hint mono">${formatBytes(b.size_bytes)} - ${escapeHtml(b.kind)}</p>
+              <p class="form-hint mono">${formatBytes(b.size_bytes)} - ${escapeHtml(KIND_LABELS[b.kind] || b.kind)} - ${escapeHtml(formatLocalDateTime(b.mtime_iso))}</p>
               <div class="list-card-actions">
                 <a class="btn btn-sm" href="/api/vault/download/${encodeURIComponent(b.file_name)}">Baixar</a>
-                ${b.kind === 'SQLITE_FULL' ? `<button type="button" class="btn btn-sm btn-danger" data-restore-file="${escapeHtml(b.file_name)}" data-key-mode="${escapeHtml(b.key_mode)}">Restaurar</button>` : ''}
+                ${(b.kind === 'SQLITE_FULL' || b.kind === 'FULL_WITH_MEDIA') ? `<button type="button" class="btn btn-sm btn-danger" data-restore-file="${escapeHtml(b.file_name)}" data-key-mode="${escapeHtml(b.key_mode)}">Restaurar</button>` : ''}
               </div>
             </article>
-          `).join('')}
+          `).join('') || '<div class="empty-state"><strong>Nenhum snapshot no cofre</strong><span>Gere um Backup Rápido ou Completo acima.</span></div>'}
         </div>
       </section>
     `;
   }
 
-  function renderUpdaterTabHtml(updaterData, lastCheck, history, escapeHtml, icon) {
-    const cfg = updaterData.config || {};
-    return `
-      <section class="kpi-grid" style="margin-bottom:16px;">
-        <div class="card card-pad">
-          <p class="eyebrow">Versao Instalada</p>
-          <strong class="kpi-value mono">v${escapeHtml(updaterData.current_version || '1.0.0')}</strong>
-          <span class="form-hint">Schema SQLite v${escapeHtml(updaterData.schema_version || '1.0.0')}</span>
-        </div>
-        <div class="card card-pad">
-          <p class="eyebrow">Origem de Atualizacoes</p>
-          <strong class="kpi-value">${cfg.source ? 'Configurada' : 'Manual / ZIP'}</strong>
-          <span class="form-hint mono">${escapeHtml(cfg.source || 'GitHub Releases ou manifest.json')}</span>
-        </div>
-        <div class="card card-pad">
-          <p class="eyebrow">Ultima Verificacao</p>
-          <strong class="kpi-value">${lastCheck && lastCheck.update_available ? 'Nova Versao' : (lastCheck && lastCheck.ok ? 'Atualizado' : 'Pendente')}</strong>
-          <span class="form-hint mono">${escapeHtml(lastCheck ? String(lastCheck.checked_at || '').replace('T', ' ').slice(0, 19) : 'Nunca verificado')}</span>
-        </div>
-      </section>
+  function bindVaultEvents(container, cfg, _cloudCfg, Toast, ActionDialog, rerender) {
+    const runComplete = async (ev) => {
+      const btn = ev?.currentTarget;
+      const password = await askVaultPasswordIfNeeded(cfg.key_mode, 'Senha para Backup Completo');
+      if (password === null) return;
+      await withBtnLock(btn, async () => {
+        try {
+          const res = await global.CTI_API.post('/api/vault/backup/complete', { password });
+          const cloudMsg = res.cloud_upload?.uploaded ? ' e enviado para nuvem!' : '.';
+          Toast.show(`Backup completo ${res.file_name} (${res.media_count} fotos) salvo em manuais/${cloudMsg}`, 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
+    };
+    container.querySelector('#btn-vault-complete')?.addEventListener('click', runComplete);
+    container.querySelector('#btn-vault-complete-banner')?.addEventListener('click', runComplete);
 
-      <section class="grid-2" style="margin-bottom:16px;">
-        <div class="card card-pad">
-          <h2 class="modal-title" style="margin-bottom:10px;">Atualizacao Online (GitHub Releases / Manifest)</h2>
-          <form id="form-updater-cfg" class="auth-form">
-            <div class="form-group">
-              <label class="form-label" for="updater-source">Repositorio GitHub (usuario/repo) ou URL do manifest.json</label>
-              <input id="updater-source" class="form-control mono" type="text" value="${escapeHtml(cfg.source || '')}" placeholder="Ex: maluc00/CRM-CTI-2.0 ou https://.../manifest.json" />
-            </div>
-            <div class="module-actions">
-              <button type="submit" class="btn">Salvar Origem</button>
-              <button type="button" class="btn btn-accent" id="btn-updater-check">
-                <span class="icon">${icon('refresh')}</span><span>Verificar Atualizacoes</span>
-              </button>
-            </div>
-          </form>
-
-          ${lastCheck ? `
-            <div class="card card-pad" style="margin-top:14px;">
-              <div class="list-card-top">
-                <strong>${lastCheck.update_available ? `Versao v${escapeHtml(lastCheck.latest_version)} disponivel` : (lastCheck.ok ? 'Sistema na versao mais recente' : 'Verificacao offline / indisponivel')}</strong>
-                <span class="badge ${lastCheck.update_available ? 'badge-accent' : (lastCheck.ok ? 'badge-ok' : 'badge-warn')}">${escapeHtml(lastCheck.latest_version || updaterData.current_version)}</span>
-              </div>
-              <p class="form-hint" style="margin-top:6px;">${escapeHtml(lastCheck.notes || lastCheck.error || 'Nenhuma nota adicional.')}</p>
-              ${lastCheck.update_available && lastCheck.download_url ? `
-                <div class="module-actions" style="margin-top:10px;">
-                  <button type="button" class="btn btn-accent" id="btn-updater-apply-remote">
-                    <span class="icon">${icon('download')}</span><span>Baixar e Atualizar Agora (com Backup pre-update)</span>
-                  </button>
-                </div>
-              ` : ''}
-            </div>
-          ` : ''}
-        </div>
-
-        <div class="card card-pad">
-          <h2 class="modal-title" style="margin-bottom:10px;">Atualizacao Offline por Pacote (.zip)</h2>
-          <p class="form-hint" style="margin-bottom:10px;">
-            Protecao de 4 passos: gera backup pre-update em .ctibkp, bloqueia path traversal, isola totalmente a pasta data/ e bancos SQLite, e executa migracoes pendentes.
-          </p>
-          <div class="form-group">
-            <label class="form-label" for="updater-zip-file">Selecionar pacote .zip gerado (npm run release:zip)</label>
-            <input id="updater-zip-file" class="form-control" type="file" accept=".zip" />
-          </div>
-          <div class="module-actions">
-            <button type="button" class="btn btn-accent" id="btn-updater-apply-zip">
-              <span class="icon">${icon('upload')}</span><span>Aplicar Pacote ZIP</span>
-            </button>
-            <button type="button" class="btn" id="btn-updater-restart">
-              <span class="icon">${icon('refresh')}</span><span>Reiniciar Servidor (iniciar.bat)</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card-pad">
-        <h2 class="modal-title" style="margin-bottom:10px;">Historico de Atualizacoes (${history.length})</h2>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Data/Hora</th><th>Versao</th><th>Arquivos</th><th>Backup Pre-Update</th><th>Operador</th></tr></thead>
-            <tbody>
-              ${history.map((h) => `
-                <tr>
-                  <td class="mono">${escapeHtml(String(h.applied_at || '').replace('T', ' ').slice(0, 19))}</td>
-                  <td><span class="badge badge-ok">v${escapeHtml(h.version)}</span></td>
-                  <td class="mono">${Number(h.applied_count || 0)} atualizados (${Number(h.blocked_count || 0)} protegidos)</td>
-                  <td class="mono">${escapeHtml(h.pre_update_backup || '-')}</td>
-                  <td>${escapeHtml(h.operador || 'SISTEMA')}</td>
-                </tr>
-              `).join('') || '<tr><td colspan="5" class="form-hint">Nenhuma atualizacao aplicada neste ambiente ainda.</td></tr>'}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    `;
-  }
-
-  function bindVaultEvents(container, cfg, Toast, ActionDialog, rerender) {
-    container.querySelector('#btn-vault-lightning').addEventListener('click', async () => {
+    const lightBtn = container.querySelector('#btn-vault-lightning');
+    lightBtn.addEventListener('click', async () => {
       const password = await askVaultPasswordIfNeeded(cfg.key_mode, 'Senha para Cifrar Snapshot');
       if (password === null) return;
-      try {
-        const res = await global.CTI_API.post('/api/vault/backup/lightning', { password, tag: 'manual' });
-        const mirrorMsg = res.mirror?.mirrored ? ' e espelhado na nuvem!' : '.';
-        Toast.show(`Backup ${res.file_name} criado${mirrorMsg}`, 'ok');
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
+      await withBtnLock(lightBtn, async () => {
+        try {
+          const res = await global.CTI_API.post('/api/vault/backup/lightning', { password, tag: 'manual' });
+          const mirrorMsg = res.mirror?.mirrored ? ' e espelhado!' : '.';
+          Toast.show(`Backup ${res.file_name} criado${mirrorMsg}`, 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
     });
 
-    container.querySelector('#btn-vault-media').addEventListener('click', async () => {
-      const password = await askVaultPasswordIfNeeded(cfg.key_mode, 'Senha para Backup de Midia');
+    const mediaBtn = container.querySelector('#btn-vault-media');
+    mediaBtn.addEventListener('click', async () => {
+      const password = await askVaultPasswordIfNeeded(cfg.key_mode, 'Senha para Backup de Mídia');
       if (password === null) return;
-      try {
-        const res = await global.CTI_API.post('/api/vault/backup/media', { password });
-        Toast.show(res.skipped ? res.message : `${res.changed_count} foto(s) protegidas em ${res.file_name}.`, res.skipped ? 'info' : 'ok');
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
+      await withBtnLock(mediaBtn, async () => {
+        try {
+          const res = await global.CTI_API.post('/api/vault/backup/media', { password });
+          Toast.show(res.skipped ? res.message : `${res.changed_count} foto(s) protegidas em ${res.file_name}.`, res.skipped ? 'info' : 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
     });
 
-    container.querySelector('#btn-vault-recycle').addEventListener('click', async () => {
+    const recBtn = container.querySelector('#btn-vault-recycle');
+    recBtn.addEventListener('click', () => withBtnLock(recBtn, async () => {
       try {
         const dry = await global.CTI_API.post('/api/vault/media/recycle', { dry_run: true });
-        if (!dry.count) {
-          Toast.show('Nenhuma foto antiga elegivel para reciclagem.', 'info');
-          return;
-        }
+        if (!dry.count) return Toast.show('Nenhuma foto antiga elegível para reciclagem.', 'info');
         const ok = await ActionDialog.confirm({
           title: 'Confirmar Reciclagem de Fotos',
-          message: `Foram encontradas ${dry.count} foto(s) (${formatBytes(dry.bytes_freed)}) de OS ja entregues ha mais de ${dry.cutoff_days} dias. Deseja liberar este espaco?`,
-          confirmLabel: 'Liberar Espaco'
+          message: `Foram encontradas ${dry.count} foto(s) (${formatBytes(dry.bytes_freed)}) de OS entregues há mais de ${dry.cutoff_days} dias. Liberar espaço?`,
+          confirmLabel: 'Liberar Espaço'
         });
         if (!ok) return;
         const done = await global.CTI_API.post('/api/vault/media/recycle', { dry_run: false });
@@ -394,49 +438,71 @@
       } catch (err) {
         Toast.show(err.message, 'danger');
       }
-    });
+    }));
 
-    container.querySelector('#form-vault-cfg').addEventListener('submit', async (ev) => {
+    const vaultForm = container.querySelector('#form-vault-cfg');
+    vaultForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      const submitBtn = vaultForm.querySelector('button[type="submit"]');
       const payload = {
         mirror_dir: container.querySelector('#vault-mirror-dir').value.trim(),
+        auto_backup_interval_hours: Number(container.querySelector('#vault-auto-hours').value),
+        weekly_full_reminder_days: Number(container.querySelector('#vault-weekly-days').value),
         retention_count: Number(container.querySelector('#vault-retention').value),
         recycle_months: Number(container.querySelector('#vault-recycle-months').value),
         auto_backup_on_cash_close: container.querySelector('#vault-auto-close').checked
       };
       const pwd = container.querySelector('#vault-master-pwd').value.trim();
       if (pwd) payload.master_password = pwd;
+      await withBtnLock(submitBtn, async () => {
+        try {
+          await global.CTI_API.put('/api/vault/config', payload);
+          Toast.show('Regras do Cofre salvas.', 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
+    });
+
+    const readCloudForm = () => ({
+      provider: container.querySelector('#cloud-provider').value,
+      endpoint: container.querySelector('#cloud-endpoint').value.trim(),
+      bucket: container.querySelector('#cloud-bucket').value.trim(),
+      prefix: container.querySelector('#cloud-prefix').value.trim(),
+      access_key_or_user: container.querySelector('#cloud-user').value.trim(),
+      secret: container.querySelector('#cloud-secret').value.trim(),
+      auto_upload_automaticos: container.querySelector('#cloud-up-auto').checked
+    });
+
+    const cloudTestBtn = container.querySelector('#btn-cloud-test');
+    cloudTestBtn.addEventListener('click', () => withBtnLock(cloudTestBtn, async () => {
       try {
-        await global.CTI_API.put('/api/vault/config', payload);
-        Toast.show('Configuracoes do Cofre salvas.', 'ok');
-        rerender();
+        const res = await global.CTI_API.post('/api/vault/cloud/test', readCloudForm());
+        Toast.show(res.message, res.connected ? 'ok' : 'danger');
       } catch (err) {
         Toast.show(err.message, 'danger');
       }
+    }));
+
+    const cloudForm = container.querySelector('#form-cloud-cfg');
+    cloudForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      await withBtnLock(cloudForm.querySelector('button[type="submit"]'), async () => {
+        try {
+          await global.CTI_API.put('/api/vault/cloud', readCloudForm());
+          Toast.show('Configuração de nuvem direta salva.', 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
     });
 
-    const clearBtn = container.querySelector('#btn-vault-clear-pwd');
-    if (clearBtn) {
-      clearBtn.addEventListener('click', async () => {
-        const ok = await ActionDialog.confirm({
-          title: 'Remover Senha Mestra',
-          message: 'Novos backups usarao chave automatica selada nesta maquina. Snapshots antigos marcados como USER continuam exigindo a senha antiga.',
-          confirmLabel: 'Voltar para AUTO'
-        });
-        if (!ok) return;
-        await global.CTI_API.put('/api/vault/config', { clear_master_password: true });
-        Toast.show('Cofre alterado para modo AUTO.', 'ok');
-        rerender();
-      });
-    }
-
-    container.querySelector('#btn-vault-restore-upload').addEventListener('click', async () => {
-      const input = container.querySelector('#vault-restore-file');
-      const file = input.files && input.files[0];
-      if (!file) {
-        Toast.show('Selecione um arquivo .ctibkp primeiro.', 'warn');
-        return;
-      }
+    const upRestoreBtn = container.querySelector('#btn-vault-restore-upload');
+    upRestoreBtn.addEventListener('click', async () => {
+      const file = container.querySelector('#vault-restore-file').files?.[0];
+      if (!file) return Toast.show('Selecione um arquivo .ctibkp primeiro.', 'warn');
       const password = await ActionDialog.prompt({
         title: 'Senha do Arquivo (se houver)',
         label: 'Se o backup usa senha mestra (USER), informe abaixo; deixe vazio para AUTO',
@@ -445,19 +511,22 @@
       });
       if (password === null) return;
       const ok = await ActionDialog.confirm({
-        title: 'Confirmar Restauracao do Banco',
-        message: `O banco atual sera substituido por ${file.name} (apos gerar backup pre-restore). Deseja continuar?`,
-        confirmLabel: 'Restaurar Agora'
+        title: 'Confirmar Restauração do Banco',
+        message: `O banco atual será substituído por ${file.name} (após gerar backup pre-restore). Deseja continuar?`,
+        confirmLabel: 'Restaurar Agora',
+        danger: true
       });
       if (!ok) return;
-      try {
-        const b64 = await readFileAsBase64(file);
-        const res = await global.CTI_API.post('/api/vault/restore', { archive_base64: b64, password });
-        Toast.show(`Banco restaurado com sucesso (pre-restore: ${res.pre_restore_backup}).`, 'ok');
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
+      await withBtnLock(upRestoreBtn, async () => {
+        try {
+          const b64 = await readFileAsBase64(file);
+          const res = await global.CTI_API.post('/api/vault/restore', { archive_base64: b64, password });
+          Toast.show(`Restaurado com sucesso (pre-restore: ${res.pre_restore_backup}).`, 'ok');
+          rerender();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+      });
     });
 
     for (const btn of container.querySelectorAll('[data-restore-file]')) {
@@ -467,114 +536,24 @@
         const password = await askVaultPasswordIfNeeded(keyMode, `Senha para ${fileName}`);
         if (password === null) return;
         const ok = await ActionDialog.confirm({
-          title: 'Confirmar Restauracao',
-          message: `Deseja restaurar o snapshot ${fileName}? Um backup pre-restore sera salvo antes.`,
-          confirmLabel: 'Restaurar Snapshot'
+          title: 'Confirmar Restauração',
+          message: `Deseja restaurar o snapshot ${fileName}? Um backup pre-restore será salvo antes.`,
+          confirmLabel: 'Restaurar Snapshot',
+          danger: true
         });
         if (!ok) return;
-        try {
-          const res = await global.CTI_API.post('/api/vault/restore', { file_name: fileName, password });
-          Toast.show(`Restaurado (${res.pre_restore_backup} salvo).`, 'ok');
-          rerender();
-        } catch (err) {
-          Toast.show(err.message, 'danger');
-        }
+        await withBtnLock(btn, async () => {
+          try {
+            const res = await global.CTI_API.post('/api/vault/restore', { file_name: fileName, password });
+            Toast.show(`Restaurado (${res.pre_restore_backup} salvo).`, 'ok');
+            rerender();
+          } catch (err) {
+            Toast.show(err.message, 'danger');
+          }
+        });
       });
     }
   }
 
-  function bindUpdaterEvents(container, lastCheck, Toast, ActionDialog, rerender) {
-    container.querySelector('#form-updater-cfg').addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      try {
-        await global.CTI_API.put('/api/updater/config', {
-          source: container.querySelector('#updater-source').value.trim()
-        });
-        Toast.show('Origem do Updater salva.', 'ok');
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
-    });
-
-    container.querySelector('#btn-updater-check').addEventListener('click', async () => {
-      try {
-        const source = container.querySelector('#updater-source').value.trim();
-        await global.CTI_API.put('/api/updater/config', { source });
-        const res = await global.CTI_API.post('/api/updater/check', { source });
-        Toast.show(res.update_available ? `Nova versao v${res.latest_version} encontrada.` : (res.error || 'Sistema atualizado.'), res.update_available ? 'ok' : (res.ok ? 'info' : 'warn'));
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
-    });
-
-    const remoteBtn = container.querySelector('#btn-updater-apply-remote');
-    if (remoteBtn && lastCheck) {
-      remoteBtn.addEventListener('click', async () => {
-        const ok = await ActionDialog.confirm({
-          title: 'Aplicar Atualizacao Online',
-          message: `Sera criado um backup pre-update antes de baixar v${lastCheck.latest_version}. A pasta data/ permanece intacta. Continuar?`,
-          confirmLabel: 'Atualizar Agora'
-        });
-        if (!ok) return;
-        try {
-          const res = await global.CTI_API.post('/api/updater/apply', {
-            download_url: lastCheck.download_url,
-            expected_sha256: lastCheck.sha256 || '',
-            target_version: lastCheck.latest_version
-          });
-          Toast.show(`Atualizado (${res.applied_count} arquivos). Clique em Reiniciar Servidor.`, 'ok');
-          rerender();
-        } catch (err) {
-          Toast.show(err.message, 'danger');
-        }
-      });
-    }
-
-    container.querySelector('#btn-updater-apply-zip').addEventListener('click', async () => {
-      const input = container.querySelector('#updater-zip-file');
-      const file = input.files && input.files[0];
-      if (!file) {
-        Toast.show('Selecione um pacote .zip primeiro.', 'warn');
-        return;
-      }
-      const ok = await ActionDialog.confirm({
-        title: 'Aplicar Pacote ZIP',
-        message: `Aplicar ${file.name}? Um backup pre-update sera gerado e data/ sera isolada.`,
-        confirmLabel: 'Aplicar ZIP'
-      });
-      if (!ok) return;
-      try {
-        const b64 = await readFileAsBase64(file);
-        const res = await global.CTI_API.post('/api/updater/apply', {
-          zip_base64: b64,
-          file_name: file.name
-        });
-        Toast.show(`${res.applied_count} arquivos aplicados (backup ${res.pre_update_backup}).`, 'ok');
-        rerender();
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
-    });
-
-    container.querySelector('#btn-updater-restart').addEventListener('click', async () => {
-      const ok = await ActionDialog.confirm({
-        title: 'Reiniciar Servidor',
-        message: 'Se o servidor foi iniciado pelo iniciar.bat, ele reiniciara automaticamente em alguns segundos (codigo 75). Deseja reiniciar agora?',
-        confirmLabel: 'Reiniciar Agora'
-      });
-      if (!ok) return;
-      try {
-        await global.CTI_API.post('/api/updater/restart', {});
-        Toast.show('Reinicio solicitado. Recarregue a pagina em 3 segundos.', 'info');
-      } catch (err) {
-        Toast.show(err.message, 'danger');
-      }
-    });
-  }
-
-  global.CTI_VIEW_GESTAO_VAULT = {
-    renderCofreView
-  };
+  global.CTI_VIEW_GESTAO_VAULT = { renderCofreView };
 })(window);

@@ -1,8 +1,27 @@
 'use strict';
 
 const { getFullSettings, updateSettings, ValidationError } = require('./settings-service');
+const { isPrivateLanIp } = require('../utils/crypto-auth');
 const { getBiDashboard } = require('./bi-analytics-service');
 const { computePredictiveForecast } = require('./bi-forecast-service');
+
+function assertLocalEndpoint(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (_err) {
+    throw new ValidationError('Endpoint da IA local invalido.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new ValidationError('Endpoint da IA local deve comecar com http:// ou https://');
+  }
+  const host = String(parsed.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+  const isLocal = host === 'localhost' || host.endsWith('.local') || isPrivateLanIp(host);
+  if (!isLocal) {
+    throw new ValidationError('IA local aceita apenas enderecos locais (localhost ou rede privada LAN).');
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
 
 function stripPii(rawText) {
   return String(rawText || '')
@@ -25,10 +44,7 @@ function getLocalAiConfig(db) {
 function saveLocalAiConfig(db, patch = {}, actor = {}) {
   const cur = getLocalAiConfig(db);
   const provider = patch.provider === 'openai_compatible' ? 'openai_compatible' : (patch.provider === 'ollama' ? 'ollama' : cur.provider);
-  const endpoint = String(patch.endpoint !== undefined ? patch.endpoint : cur.endpoint).trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/.+/.test(endpoint)) {
-    throw new ValidationError('Endpoint da IA local deve comecar com http:// ou https://');
-  }
+  const endpoint = assertLocalEndpoint(patch.endpoint !== undefined ? patch.endpoint : cur.endpoint);
   const next = {
     enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : cur.enabled,
     provider,
@@ -52,7 +68,7 @@ async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = 4000) 
 
 async function listLocalAiModels(db, overrideCfg = null, fetchImpl = null) {
   const cfg = overrideCfg ? { ...getLocalAiConfig(db), ...overrideCfg } : getLocalAiConfig(db);
-  const endpoint = String(cfg.endpoint || '').replace(/\/+$/, '');
+  const endpoint = assertLocalEndpoint(cfg.endpoint || '');
   const url = cfg.provider === 'openai_compatible' ? `${endpoint}/models` : `${endpoint}/api/tags`;
   try {
     const res = await fetchWithTimeout(fetchImpl, url, { method: 'GET' }, 3500);
@@ -94,10 +110,11 @@ async function analyzeWithLocalAi(db, payload = {}, _actor = {}, fetchImpl = nul
     return { ok: false, offline: true, error: 'Selecione um modelo de IA local (ex: llama3.2, qwen2.5).' };
   }
 
+  const endpoint = assertLocalEndpoint(cfg.endpoint);
   const prompt = buildAnonymizedBiPrompt(db, payload);
   try {
     if (cfg.provider === 'openai_compatible') {
-      const res = await fetchWithTimeout(fetchImpl, `${cfg.endpoint}/chat/completions`, {
+      const res = await fetchWithTimeout(fetchImpl, `${endpoint}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -112,7 +129,7 @@ async function analyzeWithLocalAi(db, payload = {}, _actor = {}, fetchImpl = nul
       return { ok: true, provider: cfg.provider, model: cfg.model, reply: stripPii(reply), prompt_sent: prompt };
     }
 
-    const res = await fetchWithTimeout(fetchImpl, `${cfg.endpoint}/api/generate`, {
+    const res = await fetchWithTimeout(fetchImpl, `${endpoint}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: cfg.model, prompt, stream: false })

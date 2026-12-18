@@ -12,6 +12,7 @@
 const { ValidationError, getFullSettings } = require('./settings-service');
 const { logAudit } = require('./audit-service');
 const { isLandlineBr, formatPhoneBr } = require('../utils/phone');
+const { canonicalKey } = require('../utils/text-canonical');
 const {
   RESERVED_PHONES,
   getWhatsappConfig,
@@ -67,14 +68,15 @@ function getBenchNotices(db) {
       return {
         os_id: r.os_id,
         codigo_os: r.codigo_os,
+        dominio: r.dominio,
         tipo_aviso: isOrc ? 'orcamento' : 'pronto',
         cliente_id: r.cliente_id,
         cliente_nome: r.cliente_nome,
         telefone_e164: r.telefone_e164,
         telefone_fmt: formatPhoneBr(r.telefone_e164),
         is_landline: isLandlineBr(r.telefone_e164),
-        marca_modelo: r.marca_modelo || 'Sem descricao',
-        servico: r.servicos || 'Servico tecnico',
+        marca_modelo: r.marca_modelo || 'Sem descrição',
+        servico: r.servicos || 'Serviço técnico',
         valor_total: Number(r.valor_total || 0),
         saldo_devedor: Number(r.saldo_devedor || 0),
         dias_parado: diasParado,
@@ -143,8 +145,9 @@ function getCampaignOpportunities(db) {
 
   const reativacao = [];
   const aniversario = [];
-  const curMonth = new Date().toISOString().slice(5, 7);
-  const curMmDd = new Date().toISOString().slice(5, 10);
+  const nowLocal = new Date();
+  const curMonth = String(nowLocal.getMonth() + 1).padStart(2, '0');
+  const curMmDd = `${curMonth}-${String(nowLocal.getDate()).padStart(2, '0')}`;
   const clients = db.prepare(
     'SELECT id, nome, telefone_e164, data_nascimento, ultima_visita_em, ltv_acumulado FROM clientes WHERE ativo = 1 ORDER BY ultima_visita_em ASC'
   ).all();
@@ -187,7 +190,7 @@ function getCadenceStatus(db) {
   if (total >= 3) {
     return { nivel: 'alerta', titulo: 'Ritmo Moderado', espera_sugerida: 15, total_recente: total };
   }
-  return { nivel: 'seguro', titulo: 'Cadencia Segura', espera_sugerida: 0, total_recente: total };
+  return { nivel: 'seguro', titulo: 'Cadência Segura', espera_sugerida: 0, total_recente: total };
 }
 
 function getCommunicationHistory(db, filters = {}) {
@@ -203,7 +206,8 @@ function getCommunicationHistory(db, filters = {}) {
      LIMIT ?`
   ).all(limit);
 
-  const search = String(filters.search || '').trim().toLowerCase();
+  const search = canonicalKey(filters.search || '');
+  const searchDigits = String(filters.search || '').replace(/\D/g, '');
   const cat = String(filters.categoria || 'ALL').trim().toUpperCase();
 
   return rows
@@ -211,8 +215,9 @@ function getCommunicationHistory(db, filters = {}) {
       const rowCat = r.status_envio === 'IGNORADO_FIXO' ? 'IGNORADO_FIXO' : String(r.tpl_gatilho || 'MANUAL').toUpperCase();
       if (cat !== 'ALL' && !rowCat.includes(cat)) return false;
       if (search) {
-        const hay = `${r.cliente_nome || ''} ${r.telefone_destino || ''} ${r.codigo_os || ''} ${r.mensagem_renderizada || ''}`.toLowerCase();
-        if (!hay.includes(search)) return false;
+        const hay = canonicalKey(`${r.cliente_nome || ''} ${r.telefone_destino || ''} ${r.codigo_os || ''} ${r.mensagem_renderizada || ''}`);
+        const phoneMatch = searchDigits.length >= 4 && String(r.telefone_destino || '').replace(/\D/g, '').includes(searchDigits);
+        if (!hay.includes(search) && !phoneMatch) return false;
       }
       return true;
     })
@@ -240,27 +245,50 @@ function getCommunicationHistory(db, filters = {}) {
     });
 }
 
-async function sendViaRestApi(cfg, phoneDigits, text, fetchImpl = globalThis.fetch) {
+async function sendViaRestApi(cfg, phoneDigits, text, fetchImpl = globalThis.fetch, media = null) {
   const base = String(cfg.api_base_url || '').replace(/\/+$/, '');
   const provider = String(cfg.api_provider || 'EVOLUTION').toUpperCase();
   const headers = { 'Content-Type': 'application/json' };
   let url = base;
   let body = {};
+  const hasMedia = Boolean(media && media.base64);
+  const rawInput = hasMedia ? String(media.base64) : '';
+  const dataUrl = hasMedia ? (rawInput.startsWith('data:') ? rawInput : `data:image/png;base64,${rawInput}`) : '';
+  const rawBase64 = hasMedia ? (rawInput.includes(',') ? rawInput.split(',')[1] : rawInput) : '';
 
   if (provider === 'EVOLUTION') {
-    url = `${base}/message/sendText/${encodeURIComponent(cfg.api_instance || 'default')}`;
     if (cfg.api_token) headers.apikey = cfg.api_token;
-    body = { number: phoneDigits, text };
+    if (hasMedia) {
+      url = `${base}/message/sendMedia/${encodeURIComponent(cfg.api_instance || 'default')}`;
+      body = {
+        number: phoneDigits,
+        mediatype: 'image',
+        mimetype: 'image/png',
+        caption: text,
+        media: rawBase64,
+        fileName: media.filename || 'comprovante.png'
+      };
+    } else {
+      url = `${base}/message/sendText/${encodeURIComponent(cfg.api_instance || 'default')}`;
+      body = { number: phoneDigits, text };
+    }
   } else if (provider === 'ZAPI') {
-    url = `${base}/instances/${encodeURIComponent(cfg.api_instance || 'default')}/token/${encodeURIComponent(cfg.api_token || '')}/send-text`;
-    body = { phone: phoneDigits, message: text };
+    if (hasMedia) {
+      url = `${base}/instances/${encodeURIComponent(cfg.api_instance || 'default')}/token/${encodeURIComponent(cfg.api_token || '')}/send-image`;
+      body = { phone: phoneDigits, image: dataUrl, caption: text };
+    } else {
+      url = `${base}/instances/${encodeURIComponent(cfg.api_instance || 'default')}/token/${encodeURIComponent(cfg.api_token || '')}/send-text`;
+      body = { phone: phoneDigits, message: text };
+    }
   } else if (provider === 'META') {
     url = `https://graph.facebook.com/v19.0/${encodeURIComponent(cfg.api_phone_number_id || '')}/messages`;
     if (cfg.api_token) headers.Authorization = `Bearer ${cfg.api_token}`;
     body = { messaging_product: 'whatsapp', to: phoneDigits, type: 'text', text: { body: text } };
   } else {
     if (cfg.api_token) headers.Authorization = `Bearer ${cfg.api_token}`;
-    body = { phone: `+${phoneDigits}`, message: text };
+    body = hasMedia
+      ? { phone: `+${phoneDigits}`, message: text, media_base64: dataUrl, media_type: 'image/png', filename: media.filename || 'comprovante.png' }
+      : { phone: `+${phoneDigits}`, message: text };
   }
 
   const res = await fetchImpl(url, {
@@ -305,9 +333,10 @@ async function dispatchSmartMessage(db, payload = {}, actor = {}) {
   const tpl = pickTemplateForTrigger(db, gatilho, domain);
   const vars = buildVarsFromContext({ os, client, settings, wppCfg: cfg, actor, itemsText });
   const fallbacks = {
+    COMPROVANTE_INICIO: '{saudacao_horario} {primeiro_nome}! Segue o comprovante de atendimento da sua OS {codigo_os} na {marca}.',
     AO_MARCAR_PRONTO: '{saudacao_horario} {primeiro_nome}! Sua OS {codigo_os} ({marca_modelo}) na {marca} esta pronta para retirada. Saldo: {saldo}.',
     ORCAMENTO: '{saudacao_horario} {primeiro_nome}! O orcamento da sua OS {codigo_os} ({marca_modelo}) ficou pronto: {valor}. Podemos confirmar na {marca}?',
-    POS_ENTREGA_DX: '{saudacao_horario} {primeiro_nome}! Como esta o conforto da sua peca ({marca_modelo}) apos a retirada na {marca}?',
+    POS_ENTREGA_DX: '{saudacao_horario} {primeiro_nome}! Como ficou sua peca ({marca_modelo}) retirada na {marca}? Se puder avaliar nosso atendimento: {link_avaliacao}',
     CHECKUP_GARANTIA_D80: '{saudacao_horario} {primeiro_nome}! Faltam {dias_garantia} dias na garantia da OS {codigo_os}. Passe na {marca} para revisao gratuita!',
     REATIVACAO_CICLO: '{saudacao_horario} {primeiro_nome}! Faz um tempo desde sua ultima visita na {marca}. Que tal uma limpeza e revisao cortesia?',
     ANIVERSARIANTE: 'Parabens {primeiro_nome}! A equipe {marca} deseja felicidades e oferece ajuste cortesia no seu mes!'
@@ -343,10 +372,11 @@ async function dispatchSmartMessage(db, payload = {}, actor = {}) {
   let statusEnvio = 'LINK_MANUAL';
   let apiError = null;
 
+  const media = payload.media_base64 ? { base64: payload.media_base64, filename: payload.media_filename } : null;
   const hasApiTarget = cfg.api_provider === 'META' ? Boolean(cfg.api_phone_number_id) : Boolean(cfg.api_base_url);
   if (cfg.api_enabled && hasApiTarget && !payload.force_web) {
     try {
-      await sendViaRestApi(cfg, digits, generated.message, payload.fetchImpl);
+      await sendViaRestApi(cfg, digits, generated.message, payload.fetchImpl, media);
       dispatchedVia = `API_${cfg.api_provider}`;
       statusEnvio = 'ENVIADO';
     } catch (err) {
@@ -387,6 +417,7 @@ async function dispatchSmartMessage(db, payload = {}, actor = {}) {
   return {
     ok: true,
     dispatched_via: dispatchedVia,
+    has_media: Boolean(media),
     api_error: apiError,
     wa_url: waUrl,
     message: generated.message,
@@ -406,6 +437,14 @@ async function testApiGatewayConnection(db, overrideCfg = {}, fetchImpl = global
   const probeUrl = provider === 'META'
     ? `https://graph.facebook.com/v19.0/${encodeURIComponent(cfg.api_phone_number_id || '')}`
     : base;
+  try {
+    const parsedUrl = new URL(probeUrl);
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      return { ok: true, online: false, provider, message: 'URL da API invalida (use http:// ou https://).' };
+    }
+  } catch (_err) {
+    return { ok: true, online: false, provider, message: 'URL da API invalida (use http:// ou https://).' };
+  }
   try {
     const res = await fetchImpl(probeUrl, { method: 'GET', signal: AbortSignal.timeout(4000) });
     return {

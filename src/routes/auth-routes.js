@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { createSignedToken, buildCookieHeader } = require('../utils/crypto-auth');
-const { listAuditLogs } = require('../services/audit-service');
+const { listAuditLogsPaginated } = require('../services/audit-service');
 const {
   OP_COOKIE_NAME,
   GESTAO_COOKIE_NAME,
@@ -155,13 +155,23 @@ function createAuthRouter({ db, authService, sessionSecret, syncHub }) {
   });
 
   router.get('/auth/auditoria', requireGestao, (req, res) => {
-    const logs = listAuditLogs(db, {
+    const result = listAuditLogsPaginated(db, {
       operador_id: req.query.operador_id,
       modulo: req.query.modulo,
       before_id: req.query.before_id,
-      limit: req.query.limit
+      date_from: req.query.date_from,
+      date_to: req.query.date_to,
+      search: req.query.search,
+      page: req.query.page,
+      pageSize: req.query.pageSize || req.query.limit
     });
-    res.json({ auditoria: logs });
+    res.json({
+      auditoria: result.items,
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      totalPages: result.totalPages
+    });
   });
 
   router.get('/auth/sessoes', requireGestao, (req, res) => {

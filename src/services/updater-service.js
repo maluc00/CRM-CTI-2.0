@@ -12,7 +12,14 @@ const { parseZipBuffer, normalizeZipName } = require('../utils/zip-lite');
 const { writeAtomicBuffer } = require('../utils/vault-crypto');
 const { createLightningBackup } = require('./backup-vault-service');
 const { compareSemver, runPendingMigrations, getDatabaseSchemaVersion } = require('../db/migrator');
+const { isPrivateLanIp } = require('../utils/crypto-auth');
 const { logAudit } = require('./audit-service');
+const {
+  getStagedUpdate,
+  readStagedZipBuffer,
+  clearStagedUpdate,
+  stageRemoteUpdate
+} = require('./updater-staging-service');
 
 const CONFIG_KEY_UPDATER = 'updater_config_json';
 const CONFIG_KEY_LAST_CHECK = 'updater_last_check_json';
@@ -102,7 +109,7 @@ function getUpdaterConfig(db) {
   const cfg = getConfigJson(db, CONFIG_KEY_UPDATER, {});
   return {
     source: cfg.source !== undefined ? String(cfg.source) : DEFAULT_UPDATER_SOURCE,
-    auto_check_on_start: Boolean(cfg.auto_check_on_start)
+    auto_check_on_start: cfg.auto_check_on_start !== false
   };
 }
 
@@ -214,6 +221,9 @@ async function checkSystemUpdate(db, rootDir, opts = {}) {
       ...parsed,
       checked_at: checkedAt
     };
+    if (opts.stageInBackground && opts.dataDir && updateAvailable) {
+      summary.staged = await stageRemoteUpdate(db, opts.dataDir, summary, opts);
+    }
     setConfigJson(db, CONFIG_KEY_LAST_CHECK, summary, 'Ultima verificacao de atualizacao');
     return summary;
   } catch (err) {
@@ -286,7 +296,11 @@ function classifyPackageEntries(rawEntries) {
   return { allowedEntries, blockedEntries, skippedEntries };
 }
 
-async function resolveUpdateZipBuffer(opts = {}) {
+async function resolveUpdateZipBuffer(db, dataDir, opts = {}) {
+  if (opts.use_staged) {
+    const { buffer, staged } = readStagedZipBuffer(db, dataDir);
+    return { buffer, sourceLabel: `staging:${staged.file_name}`, stagedVersion: staged.version };
+  }
   if (opts.zip_base64) {
     const clean = String(opts.zip_base64).replace(/^data:[^;]+;base64,/i, '').trim();
     const buf = Buffer.from(clean, 'base64');
@@ -297,9 +311,20 @@ async function resolveUpdateZipBuffer(opts = {}) {
   }
 
   if (opts.download_url) {
-    const parsed = new URL(String(opts.download_url));
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
+    let parsed;
+    try {
+      parsed = new URL(String(opts.download_url));
+    } catch (_err) {
       throw createUpdaterError('URL de download invalida.', 'ORIGEM_UPDATER_INVALIDA', 400);
+    }
+    const hostClean = String(parsed.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+    const isLocalHost = hostClean === 'localhost' || isPrivateLanIp(hostClean);
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+      throw createUpdaterError('Download remoto exige HTTPS (HTTP permitido apenas em rede local).', 'ORIGEM_UPDATER_INVALIDA', 400);
+    }
+    const expectedSha = String(opts.expected_sha256 || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+      throw createUpdaterError('Checksum SHA-256 (64 hex) obrigatorio para download remoto.', 'SHA256_OBRIGATORIO', 400);
     }
     const res = await fetch(parsed.toString(), {
       method: 'GET',
@@ -313,11 +338,9 @@ async function resolveUpdateZipBuffer(opts = {}) {
     if (buffer.length > MAX_UPDATE_ZIP_BYTES) {
       throw createUpdaterError('Pacote remoto excede o limite de 35 MB.', 'PACOTE_MUITO_GRANDE', 400);
     }
-    if (opts.expected_sha256) {
-      const actualSha = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
-      if (actualSha !== String(opts.expected_sha256).trim().toLowerCase()) {
-        throw createUpdaterError('Checksum SHA-256 do pacote baixado nao confere.', 'SHA256_DIVERGENTE', 400);
-      }
+    const actualSha = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
+    if (actualSha !== expectedSha) {
+      throw createUpdaterError('Checksum SHA-256 do pacote baixado nao confere.', 'SHA256_DIVERGENTE', 400);
     }
     return { buffer, sourceLabel: parsed.toString() };
   }
@@ -326,7 +349,7 @@ async function resolveUpdateZipBuffer(opts = {}) {
 }
 
 async function applySystemUpdate(db, dataDir, rootDir, opts = {}, actor = null) {
-  const { buffer, sourceLabel } = await resolveUpdateZipBuffer(opts);
+  const { buffer, sourceLabel, stagedVersion } = await resolveUpdateZipBuffer(db, dataDir, opts);
   const parsedEntries = parseZipBuffer(buffer);
   const { allowedEntries, blockedEntries, skippedEntries } = classifyPackageEntries(parsedEntries);
 
@@ -341,8 +364,8 @@ async function applySystemUpdate(db, dataDir, rootDir, opts = {}, actor = null) 
   // Passo 2 obrigatorio: snapshot preventivo antes de tocar qualquer codigo
   const preUpdateBackup = createLightningBackup(db, dataDir, { tag: 'pre-update' }, null);
 
-  // Passo 3: extracao isolada dentro de targetRootDir (nunca toca data/)
-  const targetRoot = path.resolve(opts.targetRootDir || rootDir);
+  // Passo 3: extracao isolada dentro de rootDir (nunca toca data/)
+  const targetRoot = path.resolve(rootDir);
   const appliedFiles = [];
   for (const entry of allowedEntries) {
     const destPath = path.resolve(targetRoot, entry.name);
@@ -355,8 +378,11 @@ async function applySystemUpdate(db, dataDir, rootDir, opts = {}, actor = null) 
 
   // Passo 4: migracoes pendentes + historico + auditoria
   const migrations = runPendingMigrations(db);
+  if (opts.use_staged) {
+    clearStagedUpdate(db, dataDir);
+  }
   const appliedAt = new Date().toISOString();
-  const nextVersion = String(opts.target_version || readAppVersion(targetRoot)).replace(/^v/i, '');
+  const nextVersion = String(opts.target_version || stagedVersion || readAppVersion(targetRoot)).replace(/^v/i, '');
 
   const history = getConfigJson(db, CONFIG_KEY_HISTORY, []);
   const nextHistory = [
@@ -401,12 +427,13 @@ async function applySystemUpdate(db, dataDir, rootDir, opts = {}, actor = null) 
   };
 }
 
-function getUpdaterStatus(db, rootDir) {
+function getUpdaterStatus(db, rootDir, dataDir = null) {
   return {
     current_version: readAppVersion(rootDir),
     schema_version: getDatabaseSchemaVersion(db),
     config: getUpdaterConfig(db),
     last_check: getConfigJson(db, CONFIG_KEY_LAST_CHECK, null),
+    staged: dataDir ? getStagedUpdate(db, dataDir) : null,
     history: getConfigJson(db, CONFIG_KEY_HISTORY, []),
     restart_exit_code: 75
   };
@@ -418,5 +445,6 @@ module.exports = {
   updateUpdaterConfig,
   checkSystemUpdate,
   applySystemUpdate,
-  getUpdaterStatus
+  getUpdaterStatus,
+  stageRemoteUpdate
 };

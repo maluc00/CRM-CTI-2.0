@@ -294,9 +294,26 @@ function buildInputData(opts = {}) {
     return fromBytes(Buffer.from(String(opts.content_base64).replace(/^data:[^;]+;base64,/i, ''), 'base64'), opts.fileName);
   }
   if (opts.buffer) return fromBytes(Buffer.from(opts.buffer), opts.fileName);
-  const targetPath = opts.use_workspace_default ? findWorkspaceSpreadsheet(rootDir) : opts.filePath;
+  if (opts.use_workspace_default) {
+    const targetPath = findWorkspaceSpreadsheet(rootDir);
+    if (!targetPath) throw new ValidationError('Arquivo CTI2025.xlsx nao encontrado e nenhum arquivo foi enviado.');
+    const resolved = path.resolve(targetPath);
+    if (!fs.existsSync(resolved)) throw new ValidationError(`Arquivo nao encontrado: ${path.basename(resolved)}`);
+    return fromBytes(fs.readFileSync(resolved), resolved);
+  }
+  const targetPath = opts.filePath;
   if (!targetPath) throw new ValidationError('Arquivo CTI2025.xlsx nao encontrado e nenhum arquivo foi enviado.');
-  const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(rootDir, targetPath);
+  const baseRoot = path.resolve(rootDir);
+  const resolved = path.resolve(baseRoot, String(targetPath));
+  if (!resolved.startsWith(baseRoot + path.sep)) {
+    const err = new ValidationError('Caminho de planilha fora da pasta da aplicacao nao permitido.');
+    err.code = 'PATH_TRAVERSAL_BLOQUEADO';
+    throw err;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  if (ext !== '.xlsx' && ext !== '.csv') {
+    throw new ValidationError('Apenas arquivos .xlsx ou .csv sao permitidos na importacao.');
+  }
   if (!fs.existsSync(resolved)) throw new ValidationError(`Arquivo nao encontrado: ${path.basename(resolved)}`);
   return fromBytes(fs.readFileSync(resolved), resolved);
 }

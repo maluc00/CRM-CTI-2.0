@@ -5,6 +5,7 @@
   const toastRoot = () => document.getElementById('toast-root');
   const stack = [];
   let activeUndo = null;
+  let modalSeq = 0;
 
   function escapeHtml(raw) {
     return String(raw ?? '')
@@ -40,6 +41,13 @@
     }, 25);
   }
 
+  function getFocusableElements(win) {
+    const nodes = win.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    return Array.from(nodes).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  }
+
   const ModalManager = {
     hasOpen() {
       return stack.length > 0;
@@ -49,6 +57,9 @@
       const root = modalRoot();
       if (!root) return null;
 
+      modalSeq += 1;
+      const titleId = `modal-title-${modalSeq}`;
+      const previousFocus = document.activeElement;
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       const sizeClass = opts.size === 'sm' ? 'modal-sm' : (opts.size === 'lg' ? 'modal-lg' : '');
@@ -57,10 +68,10 @@
         : '';
 
       backdrop.innerHTML = `
-        <div class="modal-window ${sizeClass}" role="dialog" aria-modal="true">
+        <div class="modal-window ${sizeClass}" role="dialog" aria-modal="true" aria-labelledby="${titleId}">
           <div class="modal-header">
             <div>
-              <h2 class="modal-title">${escapeHtml(opts.title || 'Dialogo')}</h2>
+              <h2 class="modal-title" id="${titleId}">${escapeHtml(opts.title || 'Diálogo')}</h2>
               ${opts.subtitle ? `<p class="modal-subtitle">${escapeHtml(opts.subtitle)}</p>` : ''}
             </div>
             <button type="button" class="btn btn-ghost btn-icon btn-sm" data-modal-close aria-label="Fechar">
@@ -77,11 +88,32 @@
       const entry = {
         backdrop,
         win,
+        previousFocus,
         dirty: false,
         guardDirty: Boolean(opts.guardDirty),
         onClose: opts.onClose
       };
       stack.push(entry);
+
+      win.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Tab') return;
+        const focusables = getFocusableElements(win);
+        if (focusables.length === 0) {
+          ev.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (ev.shiftKey) {
+          if (document.activeElement === first || !win.contains(document.activeElement)) {
+            ev.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !win.contains(document.activeElement)) {
+          ev.preventDefault();
+          first.focus();
+        }
+      });
 
       if (entry.guardDirty) {
         const markDirty = (ev) => {
@@ -117,8 +149,8 @@
     async requestCloseEntry(entry) {
       if (entry.guardDirty && entry.dirty) {
         const discard = await ActionDialog.confirm({
-          title: 'Descartar alteracoes?',
-          message: 'Voce alterou dados neste formulario. Deseja fechar sem salvar?',
+          title: 'Descartar alterações?',
+          message: 'Você alterou dados neste formulário. Deseja fechar sem salvar?',
           confirmLabel: 'Descartar',
           cancelLabel: 'Continuar Editando',
           danger: true
@@ -135,6 +167,9 @@
       stack.splice(idx, 1);
       entry.backdrop.remove();
       if (typeof entry.onClose === 'function') entry.onClose();
+      if (entry.previousFocus && document.contains(entry.previousFocus) && typeof entry.previousFocus.focus === 'function') {
+        entry.previousFocus.focus();
+      }
     },
 
     closeTop() {
@@ -156,7 +191,7 @@
         const btnCls = opts.danger ? 'btn btn-danger' : 'btn btn-accent';
         ModalManager.open({
           size: 'sm',
-          title: opts.title || 'Confirmar acao',
+          title: opts.title || 'Confirmar ação',
           bodyHtml: `<p>${escapeHtml(opts.message || '')}</p>`,
           footerHtml: `
             <button type="button" class="btn" data-dlg-cancel>${escapeHtml(opts.cancelLabel || 'Cancelar')}</button>
@@ -189,8 +224,8 @@
             <form data-dlg-form class="auth-form">
               <div class="form-group">
                 <label class="form-label" for="dlg-prompt-input">${escapeHtml(opts.label || 'Valor')}</label>
-                <input id="dlg-prompt-input" class="form-control" type="${escapeHtml(opts.inputType || 'text')}" placeholder="${escapeHtml(opts.placeholder || '')}" data-autofocus />
-                ${minLen > 0 ? `<span class="form-hint" data-dlg-counter>Minimo ${minLen} caracteres (0/${minLen})</span>` : ''}
+                <input id="dlg-prompt-input" class="form-control" type="${escapeHtml(opts.inputType || 'text')}" ${opts.inputMode ? `inputmode="${escapeHtml(opts.inputMode)}"` : ''} ${opts.maxLength ? `maxlength="${Number(opts.maxLength)}"` : ''} ${opts.mask ? `data-mask="${escapeHtml(opts.mask)}"` : ''} placeholder="${escapeHtml(opts.placeholder || '')}" data-autofocus />
+                ${minLen > 0 ? `<span class="form-hint" data-dlg-counter>Mínimo ${minLen} caracteres (0/${minLen})</span>` : ''}
                 <span class="form-error hidden" data-dlg-err></span>
               </div>
             </form>
@@ -217,7 +252,7 @@
             };
             input.addEventListener('input', () => {
               errEl.classList.add('hidden');
-              if (counter) counter.textContent = `Minimo ${minLen} caracteres (${input.value.trim().length}/${minLen})`;
+              if (counter) counter.textContent = `Mínimo ${minLen} caracteres (${input.value.trim().length}/${minLen})`;
             });
             win.querySelector('[data-dlg-form]').addEventListener('submit', (ev) => { ev.preventDefault(); submit(); });
             win.querySelector('[data-dlg-ok]').addEventListener('click', submit);
@@ -272,7 +307,7 @@
       activeUndo.el.remove();
       activeUndo = null;
       if (typeof undoFn === 'function') undoFn();
-      Toast.show('Acao desfeita.', 'ok', 2200);
+      Toast.show('Ação desfeita.', 'ok', 2200);
       return true;
     },
 
@@ -286,8 +321,32 @@
     }
   };
 
+  function renderViewSkeleton(label = 'Carregando...') {
+    return `
+      <div class="view-skeleton" aria-busy="true" aria-label="${escapeHtml(label)}">
+        <div class="card card-pad stack-sm">
+          <div class="skeleton-block skeleton-line-sm"></div>
+          <div class="skeleton-block skeleton-line" style="width:64%;"></div>
+          <span class="form-hint">${escapeHtml(label)}</span>
+        </div>
+        <div class="kpi-grid">
+          <div class="card skeleton-card"><div class="skeleton-block skeleton-line-sm"></div><div class="skeleton-block skeleton-line"></div></div>
+          <div class="card skeleton-card"><div class="skeleton-block skeleton-line-sm"></div><div class="skeleton-block skeleton-line"></div></div>
+          <div class="card skeleton-card"><div class="skeleton-block skeleton-line-sm"></div><div class="skeleton-block skeleton-line"></div></div>
+          <div class="card skeleton-card"><div class="skeleton-block skeleton-line-sm"></div><div class="skeleton-block skeleton-line"></div></div>
+        </div>
+        <div class="card card-pad stack-sm">
+          <div class="skeleton-block skeleton-line"></div>
+          <div class="skeleton-block skeleton-line" style="width:88%;"></div>
+          <div class="skeleton-block skeleton-line" style="width:74%;"></div>
+        </div>
+      </div>
+    `;
+  }
+
   global.CTI_UI = {
     escapeHtml,
+    renderViewSkeleton,
     ModalManager,
     ActionDialog,
     Toast,

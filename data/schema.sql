@@ -131,6 +131,17 @@ CREATE INDEX IF NOT EXISTS idx_clientes_telefone_e164 ON clientes(telefone_e164)
 CREATE INDEX IF NOT EXISTS idx_clientes_nome ON clientes(nome, ativo);
 CREATE INDEX IF NOT EXISTS idx_clientes_mes_dia_nasc ON clientes(substr(data_nascimento, 6, 5));
 
+CREATE TABLE IF NOT EXISTS clientes_telefones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cliente_id INTEGER NOT NULL REFERENCES clientes(id),
+  telefone_e164 TEXT NOT NULL UNIQUE,
+  rotulo TEXT NOT NULL DEFAULT 'SECUNDARIO',
+  ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+  criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_cli_tel_cliente ON clientes_telefones(cliente_id, ativo);
+
 -- 6. Catalogo Unificado (Servicos, Produtos e Insumos BOM)
 CREATE TABLE IF NOT EXISTS catalogo_itens (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -519,3 +530,16 @@ BEFORE DELETE ON contas_pagar
 BEGIN
   SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em contas_pagar.');
 END;
+
+-- ============================================================================
+-- INDICES COMPLEMENTARES DE PERFORMANCE E TRAVA DE CAIXA UNICO (v1.1.0)
+-- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_os_fotos_os_ativo ON os_fotos(os_id, ativo);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_caixa_sessao_unica_aberta ON caixa_sessoes(status) WHERE status = 'ABERTO';
+CREATE INDEX IF NOT EXISTS idx_ledger_origem_estorno ON caixa_ledger(ledger_origem_estorno_id);
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_os_tipo ON estoque_movimentacoes(os_id, tipo_movimento);
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_tipo_data ON estoque_movimentacoes(tipo_movimento, criado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_os_pendencias_pdv ON ordens_servico(ativo, eh_orcamento, status, saldo_devedor);
+CREATE INDEX IF NOT EXISTS idx_wpp_fila_os ON whatsapp_fila_logs(os_id, ativo);
+CREATE INDEX IF NOT EXISTS idx_wpp_fila_cliente ON whatsapp_fila_logs(cliente_id, ativo, criado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_bom_insumo ON ficha_tecnica_bom(insumo_id, ativo);

@@ -61,10 +61,12 @@ function computeSessionMoneyPath(db, session) {
   const rows = db.prepare(
     `SELECT l.*,
             COALESCE(op.nome, 'SISTEMA') AS operador_nome,
-            os.codigo_os
+            os.codigo_os,
+            orig.tipo_movimento AS origem_tipo_movimento
      FROM caixa_ledger l
      LEFT JOIN operadores op ON op.id = l.operador_id
      LEFT JOIN ordens_servico os ON os.id = l.os_id
+     LEFT JOIN caixa_ledger orig ON orig.id = l.ledger_origem_estorno_id
      WHERE l.caixa_sessao_id = ?
      ORDER BY l.id DESC`
   ).all(session.id);
@@ -100,10 +102,11 @@ function computeSessionMoneyPath(db, session) {
     const bruto = roundMoney(r.valor_bruto || 0);
     const taxa = roundMoney(r.taxa_aplicada || 0);
     const liq = roundMoney(r.valor_liquido || 0);
-    const isRevenueOrReversal = ['ENTRADA_OS', 'VENDA_PDV', 'ESTORNO'].includes(r.tipo_movimento);
     const isDirectRevenue = r.tipo_movimento === 'ENTRADA_OS' || r.tipo_movimento === 'VENDA_PDV';
+    const isRevenueReversal = r.tipo_movimento === 'ESTORNO'
+      && (!r.origem_tipo_movimento || r.origem_tipo_movimento === 'ENTRADA_OS' || r.origem_tipo_movimento === 'VENDA_PDV');
 
-    if (isRevenueOrReversal) {
+    if (isDirectRevenue || isRevenueReversal) {
       receitaBruta = roundMoney(receitaBruta + bruto);
       receitaLiq = roundMoney(receitaLiq + liq);
     }
@@ -111,14 +114,19 @@ function computeSessionMoneyPath(db, session) {
     if (r.meio_pagamento === 'ESPECIE') {
       if (['ENTRADA_OS', 'VENDA_PDV', 'SUPRIMENTO'].includes(r.tipo_movimento)) {
         espEntradas = roundMoney(espEntradas + Math.abs(bruto));
-      } else if (['SANGRIA', 'DESPESA_FIXA', 'COMISSAO_PARCEIRO', 'ESTORNO'].includes(r.tipo_movimento)) {
+      } else if (['SANGRIA', 'DESPESA_FIXA', 'COMISSAO_PARCEIRO'].includes(r.tipo_movimento)) {
         espSaidas = roundMoney(espSaidas + Math.abs(bruto));
+      } else if (r.tipo_movimento === 'ESTORNO') {
+        if (bruto > 0) espEntradas = roundMoney(espEntradas + bruto);
+        else if (bruto < 0) espSaidas = roundMoney(espSaidas + Math.abs(bruto));
       }
     } else if (r.meio_pagamento === 'PIX') {
-      if (isRevenueOrReversal) {
+      if (isDirectRevenue || isRevenueReversal) {
         pixEntradas = roundMoney(pixEntradas + bruto);
       } else if (['DESPESA_FIXA', 'COMISSAO_PARCEIRO'].includes(r.tipo_movimento)) {
         pixSaidas = roundMoney(pixSaidas + Math.abs(bruto));
+      } else if (r.tipo_movimento === 'ESTORNO' && ['DESPESA_FIXA', 'COMISSAO_PARCEIRO'].includes(r.origem_tipo_movimento)) {
+        pixSaidas = Math.max(0, roundMoney(pixSaidas - Math.abs(bruto)));
       }
       if (isDirectRevenue && !r.estornado) {
         pixTotal += 1;
@@ -126,7 +134,7 @@ function computeSessionMoneyPath(db, session) {
         else pixPend += 1;
       }
     } else if (r.meio_pagamento === 'CARTAO_DEBITO' || r.meio_pagamento === 'CARTAO_CREDITO') {
-      if (isRevenueOrReversal) {
+      if (isDirectRevenue || isRevenueReversal) {
         if (r.meio_pagamento === 'CARTAO_DEBITO') cardDebBruto = roundMoney(cardDebBruto + bruto);
         else cardCredBruto = roundMoney(cardCredBruto + bruto);
         cardTaxas = roundMoney(cardTaxas + taxa);
@@ -200,10 +208,6 @@ function getCashDashboard(db) {
 }
 
 function openCashShift(db, payload = {}, actor = {}) {
-  const existing = getOpenCashSession(db);
-  if (existing) {
-    throw new ValidationError(`Ja existe um caixa aberto (#${existing.id}). Feche o turno atual antes de abrir outro.`);
-  }
   const saldoInicial = roundMoney(payload.saldo_inicial_especie || 0);
   if (saldoInicial < 0) {
     throw new ValidationError('Saldo inicial nao pode ser negativo.');
@@ -211,6 +215,10 @@ function openCashShift(db, payload = {}, actor = {}) {
   const obs = String(payload.observacoes || 'Abertura de turno').trim().slice(0, 240);
 
   db.transaction(() => {
+    const existing = getOpenCashSession(db);
+    if (existing) {
+      throw new ValidationError(`Ja existe um caixa aberto (#${existing.id}). Feche o turno atual antes de abrir outro.`);
+    }
     const info = db.prepare(
       `INSERT INTO caixa_sessoes (operador_id, status, saldo_inicial_especie, observacoes)
        VALUES (?, 'ABERTO', ROUND(?, 2), ?)`
@@ -339,6 +347,11 @@ function reverseLedgerEntry(db, ledgerId, payload = {}, actor = {}) {
   }
 
   let estornoId = 0;
+  const revBruto = roundMoney(-Number(original.valor_bruto || 0));
+  const revTaxa = roundMoney(-Number(original.taxa_aplicada || 0));
+  const revLiq = roundMoney(-Number(original.valor_liquido || 0));
+  const isOrigRevenue = original.tipo_movimento === 'ENTRADA_OS' || original.tipo_movimento === 'VENDA_PDV';
+
   db.transaction(() => {
     const sessao = ensureOpenCashSession(db, actor);
     const info = db.prepare(
@@ -355,17 +368,29 @@ function reverseLedgerEntry(db, ledgerId, payload = {}, actor = {}) {
       original.categoria_dre,
       original.dominio,
       original.meio_pagamento,
-      -Math.abs(original.valor_bruto),
-      -Math.abs(original.taxa_aplicada),
-      -Math.abs(original.valor_liquido),
+      revBruto,
+      revTaxa,
+      revLiq,
       `Estorno #${original.id}: ${original.descricao}`.slice(0, 220),
       justificativa.slice(0, 220)
     );
     estornoId = Number(info.lastInsertRowid);
 
-    if (original.meio_pagamento === 'ESPECIE' && ['ENTRADA_OS', 'VENDA_PDV', 'SUPRIMENTO'].includes(original.tipo_movimento)) {
-      db.prepare('UPDATE caixa_sessoes SET saidas_especie = ROUND(saidas_especie + ?, 2) WHERE id = ?')
-        .run(Math.abs(original.valor_bruto), sessao.id);
+    if (original.meio_pagamento === 'ESPECIE') {
+      if (revBruto < 0) {
+        db.prepare('UPDATE caixa_sessoes SET saidas_especie = ROUND(saidas_especie + ?, 2) WHERE id = ?')
+          .run(Math.abs(revBruto), sessao.id);
+      } else if (revBruto > 0) {
+        db.prepare('UPDATE caixa_sessoes SET entradas_especie = ROUND(entradas_especie + ?, 2) WHERE id = ?')
+          .run(revBruto, sessao.id);
+      }
+    } else if (original.meio_pagamento === 'PIX' && isOrigRevenue) {
+      db.prepare('UPDATE caixa_sessoes SET entradas_pix = ROUND(entradas_pix + ?, 2) WHERE id = ?')
+        .run(revBruto, sessao.id);
+    } else if ((original.meio_pagamento === 'CARTAO_DEBITO' || original.meio_pagamento === 'CARTAO_CREDITO') && isOrigRevenue) {
+      db.prepare(
+        'UPDATE caixa_sessoes SET entradas_cartao_bruto = ROUND(entradas_cartao_bruto + ?, 2), entradas_cartao_liquido = ROUND(entradas_cartao_liquido + ?, 2) WHERE id = ?'
+      ).run(revBruto, revLiq, sessao.id);
     }
 
     if (original.os_id) {

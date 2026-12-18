@@ -52,8 +52,8 @@ function saveWhatsappConfig(db, patch = {}, actor = {}) {
   const next = {
     ...cur,
     modo_disparo: patch.modo_disparo === 'WEBHOOK_AUTO' ? 'WEBHOOK_AUTO' : (patch.modo_disparo === 'ASSISTIDO' ? 'ASSISTIDO' : cur.modo_disparo),
-    janela_inicio: /^\d{2}:\d{2}$/.test(String(patch.janela_inicio || '')) ? patch.janela_inicio : cur.janela_inicio,
-    janela_fim: /^\d{2}:\d{2}$/.test(String(patch.janela_fim || '')) ? patch.janela_fim : cur.janela_fim,
+    janela_inicio: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.janela_inicio || '')) ? patch.janela_inicio : cur.janela_inicio,
+    janela_fim: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.janela_fim || '')) ? patch.janela_fim : cur.janela_fim,
     min_delay_sec: patch.min_delay_sec !== undefined ? Math.max(5, Number(patch.min_delay_sec)) : cur.min_delay_sec,
     max_delay_sec: patch.max_delay_sec !== undefined ? Math.max(5, Number(patch.max_delay_sec)) : cur.max_delay_sec,
     batch_size: patch.batch_size !== undefined ? Math.max(1, Number(patch.batch_size)) : cur.batch_size,

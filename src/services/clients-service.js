@@ -1,7 +1,8 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
-const { normalizePhoneE164, formatPhoneBr, isLandlineBr, normalizeCep, normalizeCpfCnpj } = require('../utils/phone');
+const { normalizePhoneE164, formatPhoneBr, isLandlineBr, normalizeCep, normalizeCpfCnpj, normalizeIsoDate } = require('../utils/phone');
+const { canonicalKey, preferAccentedLabel } = require('../utils/text-canonical');
 const { logAudit } = require('./audit-service');
 const { ValidationError } = require('./settings-service');
 
@@ -84,8 +85,10 @@ function listClients(db, filters = {}) {
     const cleanLike = `%${search.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()}%`;
     const digits = search.replace(/\D/g, '');
     if (digits) {
-      clauses.push(`(unaccent(nome) LIKE ? OR telefone_e164 LIKE ? OR unaccent(COALESCE(apelido_referencia, '')) LIKE ? OR COALESCE(cpf_cnpj, '') LIKE ?)`);
-      params.push(cleanLike, `%${digits}%`, cleanLike, `%${digits}%`);
+      clauses.push(
+        `(unaccent(nome) LIKE ? OR telefone_e164 LIKE ? OR unaccent(COALESCE(apelido_referencia, '')) LIKE ? OR REPLACE(REPLACE(REPLACE(COALESCE(cpf_cnpj, ''), '.', ''), '-', ''), '/', '') LIKE ? OR EXISTS (SELECT 1 FROM clientes_telefones ct WHERE ct.cliente_id = clientes.id AND ct.ativo = 1 AND ct.telefone_e164 LIKE ?))`
+      );
+      params.push(cleanLike, `%${digits}%`, cleanLike, `%${digits}%`, `%${digits}%`);
     } else {
       clauses.push(`(unaccent(nome) LIKE ? OR unaccent(COALESCE(apelido_referencia, '')) LIKE ? OR unaccent(COALESCE(observacoes_tecnicas, '')) LIKE ?)`);
       params.push(cleanLike, cleanLike, cleanLike);
@@ -94,7 +97,7 @@ function listClients(db, filters = {}) {
 
   if (letter && /^[A-Z]$/.test(letter)) {
     clauses.push('upper(unaccent(substr(nome, 1, 1))) = ?');
-    params.push(letter.toLowerCase());
+    params.push(letter.toUpperCase());
   }
 
   params.push(limit);
@@ -116,19 +119,43 @@ function findClientByPhone(db, rawPhone) {
   try {
     const e164 = normalizePhoneE164(input);
     row = db.prepare('SELECT * FROM clientes WHERE telefone_e164 = ? AND ativo = 1').get(e164);
+    if (!row) {
+      row = db.prepare(
+        `SELECT c.* FROM clientes_telefones ct
+         JOIN clientes c ON c.id = ct.cliente_id
+         WHERE ct.telefone_e164 = ? AND ct.ativo = 1 AND c.ativo = 1
+         LIMIT 1`
+      ).get(e164);
+    }
   } catch (_err) {
     const digits = input.replace(/\D/g, '');
     if (digits.length >= 8) {
       row = db.prepare('SELECT * FROM clientes WHERE telefone_e164 LIKE ? AND ativo = 1 LIMIT 1').get(`%${digits.slice(-8)}`);
+      if (!row) {
+        row = db.prepare(
+          `SELECT c.* FROM clientes_telefones ct
+           JOIN clientes c ON c.id = ct.cliente_id
+           WHERE ct.telefone_e164 LIKE ? AND ct.ativo = 1 AND c.ativo = 1
+           LIMIT 1`
+        ).get(`%${digits.slice(-8)}`);
+      }
     }
   }
 
   if (!row || row.telefone_e164 === WALKIN_PHONE) {
-    return { client: null, active_warranties: [] };
+    return { client: null, active_warranties: [], last_frame: null };
   }
+  const lastFrame = db.prepare(
+    `SELECT marca_modelo, material_peca, medida_aro_ponte_haste, tipo_lente, dominio
+     FROM ordens_servico
+     WHERE cliente_id = ? AND ativo = 1
+       AND (COALESCE(marca_modelo, '') != '' OR COALESCE(material_peca, '') != '')
+     ORDER BY id DESC LIMIT 1`
+  ).get(row.id) || null;
   return {
     client: enrichClientRow(row),
-    active_warranties: checkClientWarrantyAlert(db, row.id)
+    active_warranties: checkClientWarrantyAlert(db, row.id),
+    last_frame: lastFrame
   };
 }
 
@@ -158,15 +185,25 @@ function getClientDossier(db, clientId) {
     estado_lentes: parseJsonSafe(o.estado_lentes_json, [])
   }));
 
-  const topServices = db.prepare(
-    `SELECT oi.descricao, COUNT(*) AS vezes, ROUND(SUM(oi.valor_total), 2) AS total_gasto
+  const rawServiceRows = db.prepare(
+    `SELECT oi.descricao, oi.valor_total
      FROM os_itens oi
      JOIN ordens_servico o ON o.id = oi.os_id
-     WHERE o.cliente_id = ? AND o.ativo = 1 AND o.status != 'CANCELADA' AND oi.ativo = 1
-     GROUP BY oi.descricao
-     ORDER BY vezes DESC, total_gasto DESC
-     LIMIT 3`
+     WHERE o.cliente_id = ? AND o.ativo = 1 AND o.status != 'CANCELADA' AND oi.ativo = 1`
   ).all(client.id);
+  const serviceMap = new Map();
+  for (const sr of rawServiceRows) {
+    const key = canonicalKey(sr.descricao);
+    if (!key) continue;
+    const prev = serviceMap.get(key) || { descricao: sr.descricao, vezes: 0, total_gasto: 0 };
+    prev.descricao = preferAccentedLabel(prev.descricao, sr.descricao);
+    prev.vezes += 1;
+    prev.total_gasto = roundMoney(prev.total_gasto + Number(sr.valor_total || 0));
+    serviceMap.set(key, prev);
+  }
+  const topServices = [...serviceMap.values()]
+    .sort((a, b) => (b.vezes - a.vezes) || (b.total_gasto - a.total_gasto))
+    .slice(0, 3);
 
   let historicoLegado = null;
   if (client.telefone_e164 === '+5500000000001') {
@@ -224,6 +261,7 @@ function getClientDossier(db, clientId) {
 
   return {
     client,
+    extra_phones: listClientPhones(db, client.id),
     active_warranties: checkClientWarrantyAlert(db, client.id),
     top_services: topServices,
     orders: enrichedOrders,
@@ -244,9 +282,31 @@ function createClient(db, payload = {}, actor = {}) {
     err.client_id = existing.id;
     throw err;
   }
+  const dupExtraPhone = db.prepare(
+    'SELECT cliente_id FROM clientes_telefones WHERE telefone_e164 = ? AND ativo = 1 LIMIT 1'
+  ).get(telefoneE164);
+  if (dupExtraPhone) {
+    const err = new Error('Este telefone ja esta cadastrado como secundario de outro cliente.');
+    err.statusCode = 409;
+    err.code = 'TELEFONE_DUPLICADO';
+    err.client_id = dupExtraPhone.cliente_id;
+    throw err;
+  }
 
   const cep = normalizeCep(payload.cep);
   const cpfCnpj = normalizeCpfCnpj(payload.cpf_cnpj);
+  const dataNascimento = normalizeIsoDate(payload.data_nascimento, 'Data de nascimento');
+
+  if (cpfCnpj) {
+    const dupCpf = db.prepare('SELECT id FROM clientes WHERE cpf_cnpj = ? AND ativo = 1').get(cpfCnpj);
+    if (dupCpf) {
+      const err = new Error('Ja existe um cliente cadastrado com este CPF/CNPJ.');
+      err.statusCode = 409;
+      err.code = 'CPF_CNPJ_DUPLICADO';
+      err.client_id = dupCpf.id;
+      throw err;
+    }
+  }
 
   const created = db.transaction(() => {
     const info = db.prepare(
@@ -259,7 +319,7 @@ function createClient(db, payload = {}, actor = {}) {
       telefoneE164,
       String(payload.apelido_referencia || '').trim().slice(0, 80) || null,
       cpfCnpj || null,
-      String(payload.data_nascimento || '').trim().slice(0, 10) || null,
+      dataNascimento,
       cep || null,
       String(payload.logradouro || '').trim().slice(0, 140) || null,
       String(payload.numero || '').trim().slice(0, 20) || null,
@@ -307,12 +367,36 @@ function updateClient(db, id, payload = {}, actor = {}) {
     if (dup) {
       const err = new Error('Telefone ja utilizado por outro cliente.');
       err.statusCode = 409;
+      err.code = 'TELEFONE_DUPLICADO';
+      throw err;
+    }
+    const dupExtra = db.prepare(
+      'SELECT cliente_id FROM clientes_telefones WHERE telefone_e164 = ? AND ativo = 1 AND cliente_id != ? LIMIT 1'
+    ).get(nextPhone, clientId);
+    if (dupExtra) {
+      const err = new Error('Este telefone ja esta cadastrado como secundario de outro cliente.');
+      err.statusCode = 409;
+      err.code = 'TELEFONE_DUPLICADO';
       throw err;
     }
   }
 
   const nextCep = payload.cep !== undefined ? normalizeCep(payload.cep) : (current.cep || '');
   const nextCpf = payload.cpf_cnpj !== undefined ? normalizeCpfCnpj(payload.cpf_cnpj) : (current.cpf_cnpj || '');
+  const nextNasc = payload.data_nascimento !== undefined
+    ? normalizeIsoDate(payload.data_nascimento, 'Data de nascimento')
+    : current.data_nascimento;
+
+  if (nextCpf) {
+    const dupCpf = db.prepare('SELECT id FROM clientes WHERE cpf_cnpj = ? AND ativo = 1 AND id != ?').get(nextCpf, clientId);
+    if (dupCpf) {
+      const err = new Error('Ja existe outro cliente cadastrado com este CPF/CNPJ.');
+      err.statusCode = 409;
+      err.code = 'CPF_CNPJ_DUPLICADO';
+      err.client_id = dupCpf.id;
+      throw err;
+    }
+  }
   const nextManualScore = payload.score_manual !== undefined
     ? (payload.score_manual === null || payload.score_manual === '' ? null : Math.max(1, Math.min(5, Number(payload.score_manual))))
     : current.score_manual;
@@ -329,7 +413,7 @@ function updateClient(db, id, payload = {}, actor = {}) {
       nextPhone,
       payload.apelido_referencia !== undefined ? (String(payload.apelido_referencia).trim() || null) : current.apelido_referencia,
       nextCpf || null,
-      payload.data_nascimento !== undefined ? (String(payload.data_nascimento).trim() || null) : current.data_nascimento,
+      nextNasc,
       nextCep || null,
       payload.logradouro !== undefined ? (String(payload.logradouro).trim() || null) : current.logradouro,
       payload.numero !== undefined ? (String(payload.numero).trim() || null) : current.numero,
@@ -380,6 +464,95 @@ function softDeleteClient(db, id, actor = {}) {
   return { ok: true, id: clientId };
 }
 
+function listClientPhones(db, clientId) {
+  const rows = db.prepare(
+    'SELECT id, cliente_id, telefone_e164, rotulo, criado_em FROM clientes_telefones WHERE cliente_id = ? AND ativo = 1 ORDER BY id ASC'
+  ).all(Number(clientId));
+  return rows.map((r) => ({
+    ...r,
+    telefone_formatado: formatPhoneBr(r.telefone_e164),
+    is_landline: isLandlineBr(r.telefone_e164)
+  }));
+}
+
+function addClientPhone(db, clientId, payload = {}, actor = {}) {
+  const cid = Number(clientId);
+  const client = db.prepare('SELECT id, nome, telefone_e164 FROM clientes WHERE id = ? AND ativo = 1').get(cid);
+  if (!client) {
+    const err = new Error('Cliente nao encontrado.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const e164 = normalizePhoneE164(payload.telefone || payload.telefone_e164);
+  const rotulo = String(payload.rotulo || 'SECUNDARIO').trim().slice(0, 30) || 'SECUNDARIO';
+
+  const dupMain = db.prepare('SELECT id FROM clientes WHERE telefone_e164 = ?').get(e164);
+  if (dupMain) {
+    const err = new Error('Este telefone ja pertence a um cadastro principal de cliente.');
+    err.statusCode = 409;
+    err.code = 'TELEFONE_DUPLICADO';
+    throw err;
+  }
+
+  const dupExtra = db.prepare('SELECT id, cliente_id, ativo FROM clientes_telefones WHERE telefone_e164 = ?').get(e164);
+  if (dupExtra && (dupExtra.cliente_id !== cid || dupExtra.ativo === 1)) {
+    const err = new Error('Este telefone secundario ja esta cadastrado.');
+    err.statusCode = 409;
+    err.code = 'TELEFONE_DUPLICADO';
+    throw err;
+  }
+
+  const phoneId = db.transaction(() => {
+    let targetId = dupExtra?.id;
+    if (dupExtra && dupExtra.cliente_id === cid && dupExtra.ativo === 0) {
+      db.prepare('UPDATE clientes_telefones SET ativo = 1, rotulo = ? WHERE id = ?').run(rotulo, dupExtra.id);
+    } else {
+      const info = db.prepare(
+        'INSERT INTO clientes_telefones (cliente_id, telefone_e164, rotulo) VALUES (?, ?, ?)'
+      ).run(cid, e164, rotulo);
+      targetId = Number(info.lastInsertRowid);
+    }
+    logAudit(db, {
+      operadorId: actor.id || null,
+      operadorNome: actor.nome || 'SISTEMA',
+      modulo: 'CLIENTES',
+      acao: 'ADICIONAR_TELEFONE',
+      entidade: 'clientes_telefones',
+      entidadeId: targetId,
+      resumo: `Telefone extra ${e164} adicionado ao cliente ${client.nome}`,
+      ipOrigem: actor.ipOrigem || '127.0.0.1'
+    });
+    return targetId;
+  })();
+
+  return listClientPhones(db, cid).find((p) => p.id === phoneId);
+}
+
+function removeClientPhone(db, clientId, phoneId, actor = {}) {
+  const cid = Number(clientId);
+  const pid = Number(phoneId);
+  const row = db.prepare('SELECT id, telefone_e164 FROM clientes_telefones WHERE id = ? AND cliente_id = ? AND ativo = 1').get(pid, cid);
+  if (!row) {
+    const err = new Error('Telefone secundario nao encontrado.');
+    err.statusCode = 404;
+    throw err;
+  }
+  db.transaction(() => {
+    db.prepare('UPDATE clientes_telefones SET ativo = 0 WHERE id = ? AND cliente_id = ?').run(pid, cid);
+    logAudit(db, {
+      operadorId: actor.id || null,
+      operadorNome: actor.nome || 'SISTEMA',
+      modulo: 'CLIENTES',
+      acao: 'REMOVER_TELEFONE',
+      entidade: 'clientes_telefones',
+      entidadeId: pid,
+      resumo: `Telefone extra ${row.telefone_e164} removido do cliente #${cid}`,
+      ipOrigem: actor.ipOrigem || '127.0.0.1'
+    });
+  })();
+  return { ok: true, id: pid };
+}
+
 module.exports = {
   WALKIN_PHONE,
   ensureWalkInClient,
@@ -389,5 +562,8 @@ module.exports = {
   getClientDossier,
   createClient,
   updateClient,
-  softDeleteClient
+  softDeleteClient,
+  listClientPhones,
+  addClientPhone,
+  removeClientPhone
 };

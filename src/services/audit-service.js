@@ -22,8 +22,7 @@ function logAudit(db, entry = {}) {
   return Number(info.lastInsertRowid);
 }
 
-function listAuditLogs(db, filters = {}) {
-  const limit = Math.max(1, Math.min(200, Number(filters.limit || 50)));
+function buildAuditWhere(filters = {}) {
   const clauses = [];
   const params = [];
 
@@ -39,9 +38,29 @@ function listAuditLogs(db, filters = {}) {
     clauses.push('id < ?');
     params.push(Number(filters.before_id));
   }
+  if (filters.date_from && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.date_from).trim())) {
+    clauses.push("date(criado_em) >= ?");
+    params.push(String(filters.date_from).trim());
+  }
+  if (filters.date_to && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.date_to).trim())) {
+    clauses.push("date(criado_em) <= ?");
+    params.push(String(filters.date_to).trim());
+  }
+  const q = String(filters.search || '').trim().toLowerCase();
+  if (q) {
+    const like = `%${q}%`;
+    clauses.push('(LOWER(operador_nome) LIKE ? OR LOWER(modulo) LIKE ? OR LOWER(acao) LIKE ? OR LOWER(resumo) LIKE ? OR ip_origem LIKE ?)');
+    params.push(like, like, like, like, like);
+  }
+  return {
+    where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+    params
+  };
+}
 
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  params.push(limit);
+function listAuditLogs(db, filters = {}) {
+  const limit = Math.max(1, Math.min(200, Number(filters.limit || 50)));
+  const { where, params } = buildAuditWhere(filters);
 
   return db.prepare(
     `SELECT id, operador_id, operador_nome, modulo, acao, entidade, entidade_id, resumo, detalhes_json, ip_origem, criado_em
@@ -49,10 +68,33 @@ function listAuditLogs(db, filters = {}) {
      ${where}
      ORDER BY id DESC
      LIMIT ?`
-  ).all(...params);
+  ).all(...params, limit);
+}
+
+function listAuditLogsPaginated(db, filters = {}) {
+  const pageSize = Math.max(1, Math.min(100, Number(filters.pageSize || filters.limit || 20)));
+  const reqPage = Math.max(1, Number(filters.page || 1));
+  const { where, params } = buildAuditWhere(filters);
+
+  const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM auditoria_acoes ${where}`).get(...params);
+  const total = Number(countRow?.cnt || 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(reqPage, totalPages);
+  const offset = (page - 1) * pageSize;
+
+  const items = db.prepare(
+    `SELECT id, operador_id, operador_nome, modulo, acao, entidade, entidade_id, resumo, detalhes_json, ip_origem, criado_em
+     FROM auditoria_acoes
+     ${where}
+     ORDER BY id DESC
+     LIMIT ? OFFSET ?`
+  ).all(...params, pageSize, offset);
+
+  return { items, total, page, pageSize, totalPages };
 }
 
 module.exports = {
   logAudit,
-  listAuditLogs
+  listAuditLogs,
+  listAuditLogsPaginated
 };

@@ -36,6 +36,25 @@ function computeCrc16(payload) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+function sanitizePixKeyForEmv(raw) {
+  const key = String(raw || '').trim();
+  if (!key) return '';
+  if (key.includes('@')) return key.toLowerCase();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)) {
+    return key.toLowerCase();
+  }
+  if (key.startsWith('+')) {
+    return `+${key.slice(1).replace(/\D/g, '')}`;
+  }
+  if (/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(key) || /^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/.test(key)) {
+    return key.replace(/\D/g, '');
+  }
+  if (/^\(\d{2}\)\s*9\d{4}-?\d{4}$/.test(key)) {
+    return `+55${key.replace(/\D/g, '')}`;
+  }
+  return key;
+}
+
 /**
  * Monta string EMVCo PIX Copia-e-Cola com CRC16 valido.
  */
@@ -46,7 +65,7 @@ function buildPixPayload({
   amount = 0,
   txid = '***'
 }) {
-  const cleanKey = String(pixKey || '').trim();
+  const cleanKey = sanitizePixKeyForEmv(pixKey);
   if (!cleanKey) return '';
 
   const gui = tlv('00', 'br.gov.bcb.pix');
@@ -88,6 +107,7 @@ async function generateQrSvg(text) {
 
 module.exports = {
   computeCrc16,
+  sanitizePixKeyForEmv,
   buildPixPayload,
   generateQrSvg
 };

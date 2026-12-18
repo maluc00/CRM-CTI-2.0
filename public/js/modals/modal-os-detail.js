@@ -1,116 +1,218 @@
 (function attachOsDetailModal(global) {
   'use strict';
 
+  const STATUS_LABELS = {
+    FILA: 'Na Fila',
+    BANCADA: 'Em Produção',
+    AGUARDANDO_PECA: 'Em Produção',
+    PRONTO: 'Pronto',
+    ENTREGUE: 'Entregue',
+    CANCELADA: 'Cancelada',
+    ORCAMENTO: 'Orçamento'
+  };
+
+  const DOMAIN_LABELS = {
+    OPTICA: 'Óptica',
+    CUTELARIA: 'Cutelaria'
+  };
+
   function formatMoney(v) {
-    return `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+    return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+  }
+  const pMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.parseMoney(v) : Number(v || 0) || 0);
+  const roundMoney = (v) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+  const fmtInp = (v) => (Number(v || 0) > 0 && global.CTI_FMT ? global.CTI_FMT.formatMoneyInput(v) : '');
+
+  function formatDateTimeBr(iso) {
+    return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(iso) : (iso || '-');
   }
 
-  function openSettlementModal(order, onUpdated) {
-    const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
-    const saldo = Number(order.saldo_devedor || 0);
-    let meio = 'PIX';
-    let recebido = saldo;
+  function openSettlementModal(order, onUpdated, modalOpts = {}) {
+    const { ModalManager, Toast, escapeHtml } = global.CTI_UI;
+    let discType = order.desconto_tipo === 'PERCENTUAL' ? 'PERCENTUAL' : 'VALOR';
+    let discVal = roundMoney(order.desconto_valor || 0);
+    let courtesy = Boolean(order.eh_cortesia);
+    const subtotal = roundMoney(order.subtotal || order.valor_total || 0);
+    const taxaEntrega = order.coleta_entrega ? Math.max(0, roundMoney(order.taxa_entrega || 0)) : 0;
+    const alreadyPaid = roundMoney(order.valor_pago || 0);
+
+    function calcState() {
+      const dApl = discType === 'PERCENTUAL'
+        ? roundMoney(subtotal * Math.min(100, Math.max(0, discVal)) / 100)
+        : Math.min(subtotal, Math.max(0, roundMoney(discVal)));
+      const newTotal = courtesy ? 0 : roundMoney(Math.max(0, subtotal - dApl) + taxaEntrega);
+      const newSaldo = Math.max(0, roundMoney(newTotal - alreadyPaid));
+      return { dApl, newTotal, newSaldo };
+    }
+
+    let payNow = calcState().newSaldo;
+    let deliverOnSettle = modalOpts.deliverDefault !== undefined ? Boolean(modalOpts.deliverDefault) : order.status !== 'ENTREGUE';
+    const payState = global.CTI_PAYMENT_WIDGET.createState(payNow);
+    let idemKey = global.CTI_API.newIdempotencyKey('settle');
 
     ModalManager.open({
-      size: 'sm',
-      title: `Quitar e Entregar ${order.codigo_os}`,
-      subtitle: `${order.cliente_nome} - Saldo pendente: ${formatMoney(saldo)}`,
+      size: 'md',
+      title: `Pagamentos & Descontos — ${order.codigo_os}`,
+      subtitle: `${order.cliente_nome} — Já pago: ${formatMoney(alreadyPaid)}`,
+      guardDirty: false,
       bodyHtml: `<div id="settle-mount"></div>`,
       footerHtml: `
         <button type="button" class="btn" data-set-cancel>Cancelar</button>
-        <button type="button" class="btn btn-accent" data-set-ok>Receber e Entregar</button>
+        <button type="button" class="btn btn-accent" data-set-ok>Confirmar</button>
       `,
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#settle-mount');
         const okBtn = win.querySelector('[data-set-ok]');
 
-        function loadPixSlot() {
-          if (meio !== 'PIX') return;
-          const slot = mount.querySelector('#set-pix-slot');
-          if (!slot) return;
-          global.CTI_API.get(`/api/cash/pix-qr?amount=${encodeURIComponent(saldo)}&txid=${encodeURIComponent(order.codigo_os)}`)
-            .then((res) => {
-              if (!res.configured) {
-                slot.innerHTML = '<p class="form-hint">Configure a Chave PIX em Ajustes para exibir QR automatico.</p>';
-                return;
-              }
-              slot.innerHTML = `
-                <div class="pdv-pix-card">
-                  <div class="pdv-pix-qr">${res.qrSvg || ''}</div>
-                  <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;">
-                    <strong>PIX Copia-e-Cola</strong>
-                    <button type="button" class="btn btn-sm" id="set-copy-pix">Copiar Codigo</button>
-                  </div>
-                </div>
-              `;
-              slot.querySelector('#set-copy-pix')?.addEventListener('click', () => {
-                navigator.clipboard?.writeText(res.payload).then(() => Toast.show('Codigo PIX copiado.', 'ok')).catch(() => {});
-              });
-            })
-            .catch(() => {});
+        function renderPaySlot(target) {
+          const wSlot = mount.querySelector('#settle-pay-widget');
+          if (!wSlot) return;
+          global.CTI_PAYMENT_WIDGET.syncTarget(payState, target);
+          const wh = global.CTI_PAYMENT_WIDGET.renderHtml(payState, target);
+          if (global.CTI_DOM) global.CTI_DOM.morphHtml(wSlot, wh);
+          else wSlot.innerHTML = wh;
+          global.CTI_PAYMENT_WIDGET.bindAndRefresh(wSlot, payState, target, order.codigo_os, () => renderPaySlot(payNow));
+        }
+
+        function refreshSummaryDom() {
+          const { newTotal, newSaldo } = calcState();
+          const clampedPay = Math.min(newSaldo, Math.max(0, roundMoney(payNow)));
+          const afterPaySaldo = Math.max(0, roundMoney(newSaldo - clampedPay));
+          const ntEl = mount.querySelector('#set-new-total');
+          if (ntEl) ntEl.textContent = formatMoney(newTotal);
+          const nsEl = mount.querySelector('#set-new-saldo');
+          if (nsEl) nsEl.textContent = formatMoney(afterPaySaldo);
+          const entregaWrap = mount.querySelector('#set-deliver-wrap');
+          if (entregaWrap) entregaWrap.classList.toggle('hidden', order.status === 'ENTREGUE' || afterPaySaldo > 0.009);
+          okBtn.disabled = newTotal < alreadyPaid - 0.009;
+          okBtn.textContent = clampedPay > 0
+            ? (deliverOnSettle && afterPaySaldo <= 0.009 && order.status !== 'ENTREGUE' ? `Receber ${formatMoney(clampedPay)} e Entregar` : `Receber ${formatMoney(clampedPay)}`)
+            : 'Salvar Desconto';
         }
 
         function render() {
-          const troco = meio === 'ESPECIE' ? Math.max(0, Number(recebido || 0) - saldo) : 0;
-          mount.innerHTML = `
-            <div class="auth-form">
-              <div class="form-group">
-                <label class="form-label" for="set-method">Forma de Pagamento</label>
-                <select id="set-method" class="form-select">
-                  <option value="PIX" ${meio === 'PIX' ? 'selected' : ''}>PIX</option>
-                  <option value="ESPECIE" ${meio === 'ESPECIE' ? 'selected' : ''}>Dinheiro (Especie)</option>
-                  <option value="CARTAO_DEBITO" ${meio === 'CARTAO_DEBITO' ? 'selected' : ''}>Cartao Debito</option>
-                  <option value="CARTAO_CREDITO" ${meio === 'CARTAO_CREDITO' ? 'selected' : ''}>Cartao Credito</option>
-                </select>
+          const { newTotal, newSaldo } = calcState();
+          payNow = Math.min(newSaldo, Math.max(0, roundMoney(payNow)));
+          const invalidTotal = newTotal < alreadyPaid - 0.009;
+          const html = `
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              <div class="card card-pad" style="background:var(--bg-subtle); display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                <div><span class="form-hint">Subtotal + Taxas</span><div class="mono"><strong>${formatMoney(subtotal + taxaEntrega)}</strong></div></div>
+                <div><span class="form-hint">Já Pago</span><div class="mono"><strong>${formatMoney(alreadyPaid)}</strong></div></div>
+                <div><span class="form-hint">Novo Total</span><div class="mono"><strong id="set-new-total">${formatMoney(newTotal)}</strong></div></div>
+                <div><span class="form-hint">Saldo Após</span><div class="mono"><strong id="set-new-saldo">${formatMoney(Math.max(0, roundMoney(newSaldo - payNow)))}</strong></div></div>
               </div>
-              ${meio === 'PIX' ? `<div id="set-pix-slot"><p class="form-hint">Gerando QR PIX...</p></div>` : ''}
-              ${meio === 'ESPECIE' ? `
-                <div class="form-group">
-                  <label class="form-label" for="set-cash">Valor Recebido (R$)</label>
-                  <input id="set-cash" class="form-control mono" type="number" step="0.01" value="${recebido}" data-autofocus />
-                  <div class="chip-grid" style="margin-top:4px;">
-                    ${[saldo, 20, 50, 100, 200].map((v, i) => `
-                      <button type="button" class="chip-btn mono" data-quick-cash="${v}">${i === 0 ? 'Exato' : v}</button>
-                    `).join('')}
-                  </div>
-                  <p class="form-hint">Troco a devolver: <strong id="set-troco" class="mono">${formatMoney(troco)}</strong></p>
+              ${invalidTotal ? `<div class="badge badge-danger">Novo total não pode ser menor que o valor já pago (${formatMoney(alreadyPaid)}).</div>` : ''}
+              <div class="module-actions" style="justify-content:space-between; flex-wrap:wrap;">
+                <span class="form-label" style="margin:0;">Desconto / Cortesia</span>
+                <div class="module-actions" style="gap:6px;">
+                  <select id="set-disc-type" class="form-select" style="width:78px; min-height:32px; padding:4px 8px;">
+                    <option value="VALOR" ${discType === 'VALOR' ? 'selected' : ''}>R$</option>
+                    <option value="PERCENTUAL" ${discType === 'PERCENTUAL' ? 'selected' : ''}>%</option>
+                  </select>
+                  <input id="set-disc-val" class="form-control mono" style="width:92px; min-height:32px;" ${discType === 'PERCENTUAL' ? `type="number" step="0.1" min="0" max="100" placeholder="%" value="${discVal}"` : `type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(discVal))}"`} />
+                  <button type="button" class="chip-btn ${discType === 'PERCENTUAL' && Number(discVal) === 10 && !courtesy ? 'is-active' : ''}" id="set-disc10-btn">10% PIX/Dinheiro</button>
+                  <button type="button" class="chip-btn ${courtesy ? 'is-active' : ''}" id="set-courtesy-btn">Cortesia</button>
                 </div>
-              ` : ''}
+              </div>
+              <div class="module-actions" style="justify-content:space-between;">
+                <label class="form-label" for="set-pay-now" style="margin:0;">Receber Agora (R$ — parcial ou total)</label>
+                <div class="module-actions" style="gap:6px;">
+                  <input id="set-pay-now" class="form-control mono" style="width:130px;" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(payNow))}" />
+                  <button type="button" class="chip-btn mono" id="set-fill-saldo">Saldo (${formatMoney(newSaldo)})</button>
+                </div>
+              </div>
+              ${payNow > 0 ? `<div id="settle-pay-widget"></div>` : `<span class="form-hint">Valor R$ 0,00: apenas desconto/cortesia será salvo na OS.</span>`}
+              <label id="set-deliver-wrap" class="list-card-top" style="cursor:pointer;">
+                <span>Marcar OS como Entregue após quitar</span>
+                <input id="set-deliver-chk" type="checkbox" ${deliverOnSettle ? 'checked' : ''} />
+              </label>
             </div>
           `;
-          mount.querySelector('#set-method').addEventListener('change', (e) => { meio = e.target.value; render(); });
-          mount.querySelector('#set-cash')?.addEventListener('input', (e) => {
-            recebido = Number(e.target.value || 0);
-            const t = Math.max(0, recebido - saldo);
-            mount.querySelector('#set-troco').textContent = formatMoney(t);
-          });
-          for (const b of mount.querySelectorAll('[data-quick-cash]')) {
-            b.addEventListener('click', () => {
-              recebido = Number(b.getAttribute('data-quick-cash'));
-              render();
-            });
-          }
-          loadPixSlot();
+          if (global.CTI_DOM) global.CTI_DOM.morphHtml(mount, html);
+          else mount.innerHTML = html;
+          if (payNow > 0) renderPaySlot(payNow);
+          refreshSummaryDom();
         }
+
+        mount.addEventListener('click', (ev) => {
+          if (ev.target.closest('#set-disc10-btn')) {
+            const isTen = discType === 'PERCENTUAL' && Number(discVal) === 10 && !courtesy;
+            discType = isTen ? 'VALOR' : 'PERCENTUAL';
+            discVal = isTen ? 0 : 10;
+            courtesy = false;
+            payNow = calcState().newSaldo;
+            render();
+            return;
+          }
+          if (ev.target.closest('#set-courtesy-btn')) {
+            courtesy = !courtesy;
+            payNow = calcState().newSaldo;
+            render();
+            return;
+          }
+          if (ev.target.closest('#set-fill-saldo')) {
+            payNow = calcState().newSaldo;
+            render();
+          }
+        });
+
+        mount.addEventListener('input', (ev) => {
+          if (ev.target.id === 'set-disc-val') {
+            discVal = discType === 'PERCENTUAL' ? Math.max(0, Number(ev.target.value || 0)) : pMoney(ev.target.value);
+            payNow = calcState().newSaldo;
+            refreshSummaryDom();
+            if (payNow > 0) {
+              if (!mount.querySelector('#settle-pay-widget')) render();
+              else renderPaySlot(payNow);
+            }
+          } else if (ev.target.id === 'set-pay-now') {
+            const { newSaldo } = calcState();
+            const hadWidget = Boolean(mount.querySelector('#settle-pay-widget'));
+            payNow = Math.min(newSaldo, Math.max(0, pMoney(ev.target.value)));
+            if ((payNow > 0) !== hadWidget) render();
+            else {
+              if (payNow > 0) renderPaySlot(payNow);
+              refreshSummaryDom();
+            }
+          }
+        });
+
+        mount.addEventListener('change', (ev) => {
+          if (ev.target.id === 'set-disc-type') {
+            discType = ev.target.value;
+            discVal = 0;
+            payNow = calcState().newSaldo;
+            render();
+          } else if (ev.target.id === 'set-deliver-chk') {
+            deliverOnSettle = ev.target.checked;
+            refreshSummaryDom();
+          }
+        });
 
         win.querySelector('[data-set-cancel]').addEventListener('click', () => ctrl.close());
         okBtn.addEventListener('click', async () => {
           okBtn.disabled = true;
           try {
-            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, {
-              status: 'ENTREGUE',
-              pagamentos: [{
-                meio_pagamento: meio,
-                valor: saldo,
-                valor_recebido: meio === 'ESPECIE' ? recebido : undefined
-              }]
-            }, { idempotencyKey: global.CTI_API.newIdempotencyKey('entregar') });
+            const { newSaldo } = calcState();
+            const clampedPay = Math.min(newSaldo, Math.max(0, roundMoney(payNow)));
+            const afterSaldo = Math.max(0, roundMoney(newSaldo - clampedPay));
+            const entregarAgora = Boolean(deliverOnSettle && order.status !== 'ENTREGUE' && afterSaldo <= 0.009);
+            const pagamentos = clampedPay > 0 ? global.CTI_PAYMENT_WIDGET.buildPayload(payState, clampedPay) : [];
+            const res = await global.CTI_API.post(`/api/cash/pdv/pay-order/${order.id}`, {
+              desconto_tipo: discType,
+              desconto_valor: discVal,
+              eh_cortesia: courtesy,
+              pagamentos,
+              entregar_agora: entregarAgora
+            }, { idempotencyKey: idemKey });
             ctrl.close();
-            Toast.show(`${order.codigo_os} quitada e entregue.`, 'ok');
+            Toast.show(`${order.codigo_os} atualizada${entregarAgora ? ' e entregue' : ''}.`, 'ok');
             if (onUpdated) onUpdated(res.order);
           } catch (err) {
+            idemKey = global.CTI_API.newIdempotencyKey('settle');
             Toast.show(err.message, 'danger');
-            okBtn.disabled = false;
+            refreshSummaryDom();
           }
         });
         render();
@@ -120,31 +222,33 @@
 
   function openReworkModal(order, onUpdated) {
     const { ModalManager, Toast } = global.CTI_UI;
-    const causes = ['Descolamento de solda', 'Folga / regulagem', 'Peca / componente defeituoso', 'Desalinhamento', 'Risco / manuseio', 'Outro motivo tecnico'];
+    const causes = ['Descolamento de solda', 'Folga / regulagem', 'Peça / componente defeituoso', 'Desalinhamento', 'Risco / manuseio', 'Outro motivo técnico'];
 
     ModalManager.open({
       size: 'sm',
       title: `Retorno em Garantia (${order.codigo_os})`,
-      subtitle: 'Gera OS vinculada com receita R$ 0,00 e apura custo da nao-qualidade',
+      subtitle: 'Gera OS vinculada com receita R$ 0,00 e apura custo da não-qualidade',
       guardDirty: true,
       bodyHtml: `
         <div class="auth-form">
           <div class="form-group">
-            <label class="form-label" for="rw-causa">Causa Raiz Tecnica</label>
+            <label class="form-label" for="rw-causa">Causa Raiz Técnica</label>
             <select id="rw-causa" class="form-select">
               ${causes.map((c) => `<option value="${c}">${c}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">
             <label class="form-label" for="rw-detalhe">Complemento (opcional)</label>
-            <input id="rw-detalhe" class="form-control" type="text" placeholder="Observacao tecnica" />
+            <input id="rw-detalhe" class="form-control" type="text" placeholder="Observação técnica" />
           </div>
         </div>
       `,
       footerHtml: `<button type="button" class="btn" data-rw-cancel>Cancelar</button><button type="button" class="btn btn-danger" data-rw-save>Abrir Garantia</button>`,
       onMount: (win, ctrl) => {
+        const rwSaveBtn = win.querySelector('[data-rw-save]');
         win.querySelector('[data-rw-cancel]').addEventListener('click', () => ModalManager.closeTop());
-        win.querySelector('[data-rw-save]').addEventListener('click', async () => {
+        rwSaveBtn.addEventListener('click', async () => {
+          rwSaveBtn.disabled = true;
           const base = win.querySelector('#rw-causa').value;
           const extra = win.querySelector('#rw-detalhe').value.trim();
           const causa = extra ? `${base}: ${extra}` : base;
@@ -156,6 +260,7 @@
             if (onUpdated) onUpdated(res.order);
           } catch (err) {
             Toast.show(err.message, 'danger');
+            rwSaveBtn.disabled = false;
           }
         });
       }
@@ -181,34 +286,46 @@
     }
 
     const canEdit = ['FILA', 'BANCADA', 'AGUARDANDO_PECA'].includes(order.status);
+    const canDeletePhoto = order.status !== 'ENTREGUE' && order.status !== 'CANCELADA';
+    const statusText = STATUS_LABELS[order.estagio_operacional] || STATUS_LABELS[order.status] || order.estagio_operacional;
+    const domText = DOMAIN_LABELS[order.dominio] || order.dominio;
+    const openedText = formatDateTimeBr(order.criado_em);
 
     ModalManager.open({
       size: 'lg',
       title: `${order.codigo_os} - ${order.cliente_nome}`,
-      subtitle: `${order.estagio_operacional} | ${order.dominio}${order.origem_codigo_os ? ` | Garantia de ${order.origem_codigo_os}` : ''}`,
+      subtitle: `${statusText} | ${domText} | Aberta em ${openedText}${order.origem_codigo_os ? ` | Garantia de ${order.origem_codigo_os}` : ''}`,
       guardDirty: canEdit,
       bodyHtml: `
+        ${order.status === 'CANCELADA' && order.motivo_cancelamento ? `
+          <div class="badge badge-danger" style="display:block; padding:10px 12px; margin-bottom:10px; white-space:normal;">
+            Cancelada: ${escapeHtml(order.motivo_cancelamento)}
+          </div>
+        ` : ''}
         <div class="grid-2">
           <div class="card card-pad">
-            <p class="eyebrow">Peca & Diagnostico</p>
-            <p style="margin-top:6px;"><strong>${escapeHtml(order.marca_modelo || 'Armacao / Peca')}</strong></p>
+            <p class="eyebrow">Peça & Diagnóstico</p>
+            <p style="margin-top:6px;"><strong>${escapeHtml(order.marca_modelo || 'Armação / Peça')}</strong></p>
             <p class="form-hint">Material: ${escapeHtml(order.material_peca || '-')} | Medida: ${escapeHtml(order.medida_aro_ponte_haste || '-')}</p>
             <p class="form-hint">Localizador: ${escapeHtml(order.localizador_fisico || '-')} | Lente: ${escapeHtml(order.tipo_lente)}</p>
             ${(order.estado_lentes || []).length > 0 ? `<p class="badge badge-warn" style="margin-top:8px;">Risco Lentes: ${escapeHtml(order.estado_lentes.join(', '))}</p>` : ''}
             ${canEdit ? `
               <div class="form-group" style="margin-top:10px;">
-                <label class="form-label" for="det-obs">Observacoes / Localizador</label>
+                <label class="form-label" for="det-obs">Observações / Localizador</label>
                 <input id="det-obs" class="form-control" type="text" value="${escapeHtml(order.observacoes || '')}" />
               </div>
               <div class="form-group" style="margin-top:6px;">
                 <input id="det-loc" class="form-control mono" type="text" value="${escapeHtml(order.localizador_fisico || '')}" placeholder="Localizador / Gaveta" />
               </div>
-              <button type="button" class="btn btn-sm" id="btn-save-amend" style="margin-top:8px;">Salvar Edicao</button>
+              <button type="button" class="btn btn-sm" id="btn-save-amend" style="margin-top:8px;">Salvar Edição</button>
             ` : `<p class="form-hint" style="margin-top:8px;">Obs: ${escapeHtml(order.observacoes || '-')}</p>`}
           </div>
 
           <div class="card card-pad">
-            <p class="eyebrow">Resumo Financeiro & Itens</p>
+            <div class="list-card-top">
+              <p class="eyebrow">Resumo Financeiro & Itens</p>
+              ${canEdit ? `<button type="button" class="chip-btn" id="btn-open-amend-full">Editar Itens / Desconto</button>` : ''}
+            </div>
             <div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
               ${(order.itens || []).map((i) => `
                 <div class="list-card-top">
@@ -234,9 +351,14 @@
           </div>
           <div class="photo-strip" id="det-photo-strip">
             ${(order.fotos || []).map((f) => `
-              <div class="photo-thumb" data-open-photo="${f.id}">
+              <div class="photo-thumb" data-open-photo="${f.id}" style="position:relative;">
                 <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.momento)}" />
                 <span class="photo-thumb-tag">${escapeHtml(f.momento)}</span>
+                ${canDeletePhoto ? `
+                  <button type="button" class="btn btn-sm btn-icon btn-danger" data-del-photo="${f.id}" aria-label="Remover foto" title="Remover foto" style="position:absolute; top:3px; right:3px; width:22px; min-height:22px; padding:0;">
+                    <span class="icon" style="width:12px; height:12px;">${icon('close')}</span>
+                  </button>
+                ` : ''}
               </div>
             `).join('') || '<span class="form-hint">Nenhuma foto anexada ainda.</span>'}
           </div>
@@ -244,14 +366,76 @@
       `,
       footerHtml: `
         <button type="button" class="btn btn-sm" id="det-btn-print"><span class="icon">${icon('printer')}</span><span>Imprimir</span></button>
+        <button type="button" class="btn btn-sm" id="det-btn-wpp-img"><span class="icon">${icon('send')}</span><span>Comprovante WPP</span></button>
+        ${order.status === 'FILA' ? `<button type="button" class="btn btn-sm" id="det-btn-start-bench">Iniciar Produção</button>` : ''}
+        ${order.status === 'AGUARDANDO_PECA' ? `<button type="button" class="btn btn-sm" id="det-btn-resume-bench">Retomar Produção</button>` : ''}
+        ${order.status === 'BANCADA' ? `<button type="button" class="btn btn-sm" id="det-btn-ready">Marcar Pronto</button>` : ''}
         ${order.status === 'ENTREGUE' ? `<button type="button" class="btn btn-sm" id="det-btn-rework">Garantia / Retrabalho</button>` : ''}
+        ${order.status !== 'CANCELADA' && (order.status !== 'ENTREGUE' || Number(order.saldo_devedor) > 0.009) ? `<button type="button" class="btn btn-sm" id="det-btn-pay-adjust">Pagamentos / Desconto</button>` : ''}
         ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-sm btn-danger" id="det-btn-cancel">Cancelar OS</button>` : ''}
         ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-accent" id="det-btn-deliver">${Number(order.saldo_devedor) > 0 ? 'Quitar e Entregar' : 'Marcar Entregue'}</button>` : ''}
       `,
       onMount: (win, ctrl) => {
         win.querySelector('#det-btn-print').addEventListener('click', () => global.CTI_PRINTER.printOrderById(order.id));
+        win.querySelector('#det-btn-wpp-img')?.addEventListener('click', () => global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(order.id, { order }));
 
-        win.querySelector('#btn-save-amend')?.addEventListener('click', async () => {
+        const startBtn = win.querySelector('#det-btn-start-bench');
+        startBtn?.addEventListener('click', async () => {
+          startBtn.disabled = true;
+          try {
+            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'BANCADA' });
+            ctrl.markClean();
+            ctrl.close();
+            Toast.show(`${order.codigo_os} iniciada em Produção.`, 'ok');
+            if (opts.onUpdated) opts.onUpdated(res.order);
+          } catch (err) {
+            Toast.show(err.message, 'danger');
+            startBtn.disabled = false;
+          }
+        });
+
+        const resumeBtn = win.querySelector('#det-btn-resume-bench');
+        resumeBtn?.addEventListener('click', async () => {
+          resumeBtn.disabled = true;
+          try {
+            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'BANCADA' });
+            ctrl.markClean();
+            ctrl.close();
+            Toast.show(`${order.codigo_os} retomada em Produção.`, 'ok');
+            if (opts.onUpdated) opts.onUpdated(res.order);
+          } catch (err) {
+            Toast.show(err.message, 'danger');
+            resumeBtn.disabled = false;
+          }
+        });
+
+        const readyBtn = win.querySelector('#det-btn-ready');
+        readyBtn?.addEventListener('click', async () => {
+          readyBtn.disabled = true;
+          try {
+            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'PRONTO' });
+            ctrl.markClean();
+            ctrl.close();
+            Toast.show(`${order.codigo_os} marcada como Pronta.`, 'ok');
+            if (opts.onUpdated) opts.onUpdated(res.order);
+          } catch (err) {
+            Toast.show(err.message, 'danger');
+            readyBtn.disabled = false;
+          }
+        });
+
+        win.querySelector('#btn-open-amend-full')?.addEventListener('click', () => {
+          global.CTI_MODAL_OS_AMEND.open(order, (updated) => {
+            ctrl.markClean();
+            ctrl.close();
+            open(updated.id, opts);
+            if (opts.onUpdated) opts.onUpdated(updated);
+          });
+        });
+
+        const saveAmendBtn = win.querySelector('#btn-save-amend');
+        saveAmendBtn?.addEventListener('click', async () => {
+          saveAmendBtn.disabled = true;
           try {
             const res = await global.CTI_API.put(`/api/os/${order.id}`, {
               observacoes: win.querySelector('#det-obs').value,
@@ -262,6 +446,8 @@
             if (opts.onUpdated) opts.onUpdated(res.order);
           } catch (err) {
             Toast.show(err.message, 'danger');
+          } finally {
+            saveAmendBtn.disabled = false;
           }
         });
 
@@ -280,16 +466,46 @@
         win.querySelector('#up-antes').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'ANTES'));
         win.querySelector('#up-depois').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'DEPOIS'));
 
+        for (const delBtn of win.querySelectorAll('[data-del-photo]')) {
+          delBtn.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            const ok = await ActionDialog.confirm({
+              title: 'Remover Foto da OS?',
+              message: 'A foto será removida do prontuário desta ordem de serviço.',
+              confirmLabel: 'Remover',
+              danger: true
+            });
+            if (!ok) return;
+            delBtn.disabled = true;
+            try {
+              await global.CTI_API.del(`/api/os/${order.id}/fotos/${delBtn.getAttribute('data-del-photo')}`);
+              Toast.show('Foto removida.', 'ok');
+              ctrl.close();
+              open(order.id, opts);
+            } catch (err) {
+              Toast.show(err.message, 'danger');
+              delBtn.disabled = false;
+            }
+          });
+        }
+
         for (const ph of win.querySelectorAll('[data-open-photo]')) {
           ph.addEventListener('click', () => global.CTI_WEBP.openPhotoLightbox(order.fotos, Number(ph.getAttribute('data-open-photo'))));
         }
+
+        win.querySelector('#det-btn-pay-adjust')?.addEventListener('click', () => {
+          ctrl.markClean();
+          ctrl.close();
+          openSettlementModal(order, opts.onUpdated, { deliverDefault: order.status === 'PRONTO' });
+        });
 
         win.querySelector('#det-btn-rework')?.addEventListener('click', () => {
           ctrl.close();
           openReworkModal(order, opts.onUpdated);
         });
 
-        win.querySelector('#det-btn-cancel')?.addEventListener('click', async () => {
+        const cancelBtn = win.querySelector('#det-btn-cancel');
+        cancelBtn?.addEventListener('click', async () => {
           const motivo = await ActionDialog.prompt({
             title: `Cancelar ${order.codigo_os}`,
             label: 'Motivo do cancelamento',
@@ -297,6 +513,7 @@
             confirmLabel: 'Confirmar Cancelamento'
           });
           if (!motivo) return;
+          cancelBtn.disabled = true;
           try {
             const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'CANCELADA', motivo_cancelamento: motivo });
             ctrl.markClean();
@@ -305,16 +522,19 @@
             if (opts.onUpdated) opts.onUpdated(res.order);
           } catch (err) {
             Toast.show(err.message, 'danger');
+            cancelBtn.disabled = false;
           }
         });
 
-        win.querySelector('#det-btn-deliver')?.addEventListener('click', async () => {
+        const deliverBtn = win.querySelector('#det-btn-deliver');
+        deliverBtn?.addEventListener('click', async () => {
           if (Number(order.saldo_devedor) > 0.009) {
             ctrl.markClean();
             ctrl.close();
-            openSettlementModal(order, opts.onUpdated);
+            openSettlementModal(order, opts.onUpdated, { deliverDefault: true });
             return;
           }
+          deliverBtn.disabled = true;
           try {
             const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'ENTREGUE' });
             ctrl.markClean();
@@ -323,6 +543,7 @@
             if (opts.onUpdated) opts.onUpdated(res.order);
           } catch (err) {
             Toast.show(err.message, 'danger');
+            deliverBtn.disabled = false;
           }
         });
       }

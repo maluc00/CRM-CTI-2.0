@@ -169,6 +169,11 @@ test('Fase 4 - Caixa 3 Colunas, PDV Baixa Rapida, PIX BRCode, Estorno, Fechament
   assert.equal(pendList.json.orders.length, 1);
   assert.equal(pendList.json.orders[0].saldo_devedor, 120);
 
+  const pendByMaskedPhone = await gestor.req('GET', `/api/cash/pending-orders?search=${encodeURIComponent('(11) 97777-6666')}`);
+  assert.equal(pendByMaskedPhone.status, 200);
+  assert.equal(pendByMaskedPhone.json.orders.length, 1);
+  assert.equal(pendByMaskedPhone.json.orders[0].id, osId);
+
   // Bloqueia troco em PIX
   const badPix = await gestor.req('POST', `/api/cash/pdv/pay-order/${osId}`, {
     pagamentos: [{ meio_pagamento: 'PIX', valor: 50, valor_recebido: 100 }]
@@ -331,6 +336,70 @@ test('Fase 4 - Caixa 3 Colunas, PDV Baixa Rapida, PIX BRCode, Estorno, Fechament
   assert.equal(histRes.status, 200);
   assert.equal(histRes.json.shifts.length, 1);
 
+  // 8b. Etapa 2: lookup-phone com last_frame + 3 formas de pagamento + desconto pos-aceite em PRONTO
+  const lookupRes = await gestor.req('GET', `/api/clients/lookup-phone?telefone=${encodeURIComponent('(11) 97777-6666')}`);
+  assert.equal(lookupRes.status, 200);
+  assert.equal(lookupRes.json.client.nome, 'Carlos Pendencia');
+  assert.equal(lookupRes.json.last_frame?.marca_modelo, 'Ray-Ban Titanium');
+
+  assert.equal((await gestor.req('POST', '/api/cash/open', { saldo_inicial_especie: 0 })).status, 201);
+  const osSplitRes = await gestor.req('POST', '/api/os', {
+    cliente_id: cli.json.client.id,
+    dominio: 'OPTICA',
+    modo_abertura: 'EXPRESS',
+    itens: [{ item_id: solda.id, quantidade: 1, valor_unitario: 120 }]
+  });
+  assert.equal(osSplitRes.status, 201);
+  const osSplitId = osSplitRes.json.order.id;
+  await gestor.req('POST', `/api/os/${osSplitId}/status`, { status: 'PRONTO' });
+
+  const splitDiscountPay = await gestor.req('POST', `/api/cash/pdv/pay-order/${osSplitId}`, {
+    desconto_tipo: 'PERCENTUAL',
+    desconto_valor: 10,
+    entregar_agora: false,
+    pagamentos: [
+      { meio_pagamento: 'PIX', valor: 38 },
+      { meio_pagamento: 'ESPECIE', valor: 30, valor_recebido: 30 },
+      { meio_pagamento: 'CARTAO_DEBITO', valor: 40 }
+    ]
+  }, { 'x-idempotency-key': 'pdv-split-3x' });
+  assert.equal(splitDiscountPay.status, 200);
+  assert.equal(splitDiscountPay.json.order.valor_total, 108);
+  assert.equal(splitDiscountPay.json.order.saldo_devedor, 0);
+  assert.equal(splitDiscountPay.json.quitada, true);
+  assert.equal(splitDiscountPay.json.entregue, false);
+  assert.equal(splitDiscountPay.json.order.status, 'PRONTO');
+
+  // 8c. Etapa 1 Custos: Reposicao sugerida, manutencao de equipamentos e fechamento mensal
+  const restockRes = await gestor.req('GET', '/api/costs/restock-suggestions');
+  assert.equal(restockRes.status, 200);
+  assert.ok(restockRes.json.items.some((it) => it.item_id === sprayId && it.qtd_sugerida >= 1));
+
+  const schedRes = await gestor.req('POST', `/api/costs/restock-suggestions/${sprayId}/schedule`, { quantidade: 4, valor: 60 });
+  assert.equal(schedRes.status, 201);
+  assert.equal(schedRes.json.conta.categoria, 'REPOSICAO_ESTOQUE');
+
+  const eqCreate = await gestor.req('POST', '/api/costs/equipment', { nome: 'Maquina de Solda', intervalo_dias: 60, custo_estimado: 80 });
+  assert.equal(eqCreate.status, 201);
+  const maintRes = await gestor.req('POST', `/api/costs/equipment/${eqCreate.json.equipamento.id}/maintenance`, {
+    custo: 80,
+    meio_pagamento: 'PIX',
+    pagar_agora: true,
+    observacao: 'Troca de ponteira'
+  });
+  assert.equal(maintRes.status, 201);
+  assert.equal(maintRes.json.conta.status, 'PAGO');
+
+  const closingPrev = await gestor.req('GET', '/api/costs/monthly-closing');
+  assert.equal(closingPrev.status, 200);
+  assert.ok(closingPrev.json.entradas.receita_bruta > 0);
+  assert.ok(closingPrev.json.saidas.despesas_pagas >= 80);
+
+  const closingSave = await gestor.req('POST', '/api/costs/monthly-closing', { competencia: closingPrev.json.competencia, observacoes: 'Fechamento teste' });
+  assert.equal(closingSave.status, 201);
+  assert.ok(closingSave.json.fechamento_salvo);
+  assert.equal(closingSave.json.historico.length, 1);
+
   // 9. Integridade dos ativos HTML/CSS/JS da Fase 4 e Auditoria
   for (const asset of [
     '/css/finance-views.css',
@@ -338,6 +407,7 @@ test('Fase 4 - Caixa 3 Colunas, PDV Baixa Rapida, PIX BRCode, Estorno, Fechament
     '/js/modals/modal-pdv.js',
     '/js/modals/modal-cash-close.js',
     '/js/views/view-cash.js',
+    '/js/views/view-gestao-closing.js',
     '/js/views/view-gestao-finance.js'
   ]) {
     const assetRes = await gestor.req('GET', asset);
