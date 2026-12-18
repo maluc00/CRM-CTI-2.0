@@ -19,27 +19,27 @@ Não depende de internet nem de serviços em nuvem para funcionar. Internet só 
 - [Atualizações](#atualizações)
 - [Impressão](#impressão)
 - [Testes e auditoria](#testes-e-auditoria)
-- [Documentação interna](#documentação-interna)
+- [Documentação](#documentação)
 
 ## Funcionalidades
 
 ### Balcão (uso diário)
 
-- **Atendimento e ordens de serviço:** abertura de OS em três formatos (Express em uma linha, Completo e Lote), orçamentos, edição de OS já aberta com estorno e nova baixa de insumos, retrabalho e garantia vinculados à OS de origem com causa raiz obrigatória.
-- **Bancada:** visualização em Kanban, lista ou cards, avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), modo foco para o técnico e alerta de OS paradas após a entrega (regra das 72h, configurável).
-- **Fluxo da OS:** `FILA` → `BANCADA` ↔ `AGUARDANDO_PECA` → `PRONTO` → `ENTREGUE`, com `CANCELADA` como saída a qualquer momento. Orçamentos são marcados por flag, não por status.
-- **Clientes:** cadastro com telefone normalizado (E.164), detecção de linha fixa, busca sem acento, histórico do cliente, alerta de garantia e fotos de antes/depois comprimidas em WebP.
-- **Caixa e PDV:** caixa separado em três colunas (dinheiro na gaveta, PIX e maquininha com bruto, taxa e líquido), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`), troco rápido, QR Code PIX gerado localmente (BRCode EMVCo), sangria, suprimento, estorno e fechamento cego por contagem de cédulas e moedas.
-- **Avisos de WhatsApp:** lista de OS prontas e orçamentos pendentes para avisar o cliente, campanhas de retorno (pós-venda, fim de garantia, reativação, aniversariantes), histórico de envios e editor de mensagens com variações (spintax) e tags dinâmicas.
+- **Atendimento e ordens de serviço:** abertura de OS em três formatos (Express em uma linha, Completo e Lote), edição completa pós-abertura com re-baixa atômica de insumos, pagamentos em múltiplas formas (split, sinal, cortesia e desconto editável), comprovante em imagem PNG para envio via WhatsApp, retrabalho e garantia vinculados à OS de origem com causa raiz obrigatória.
+- **Bancada:** visualização em Kanban e Lista com navegação **Em Andamento** e **Histórico** paginado, avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), **Modo Cirúrgico** em 2 colunas com filtros operacionais e destaque para OS paradas acima de 72h.
+- **Fluxo da OS:** `FILA` → `BANCADA` → `PRONTO` → `ENTREGUE`, com `CANCELADA` como saída a qualquer momento (`AGUARDANDO_PECA` preservado apenas para compatibilidade de dados legados).
+- **Clientes:** cadastro sem duplicidade com telefone normalizado (E.164), reutilização da última armação em 1 clique, detecção de linha fixa, busca sem acento, prontuário completo, alerta de garantia e fotos antes/depois comprimidas em WebP.
+- **Caixa e PDV:** caixa separado em três colunas (dinheiro na gaveta, PIX e maquininha com bruto, taxa e líquido), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`) com split de pagamentos, troco rápido, QR Code PIX gerado localmente (BRCode EMVCo), sangria, suprimento, estorno e fechamento cego por contagem de cédulas e moedas.
+- **Avisos de WhatsApp:** fila focada em OS prontas e réguas de retorno (pós-venda, fim de garantia, reativação, aniversariantes), histórico de envios, editor de mensagens com variações (spintax) e tags dinâmicas.
 
 ### Gestão (acesso restrito)
 
-- **BI e DRE:** resultado do período, custo da não-qualidade (retrabalho), curva ABC, ponto de equilíbrio, mapa de calor semanal, comparação entre períodos, simulador de reajuste e previsão em três cenários. Exportação para PDF, XLSX e CSV.
-- **Importação de histórico:** leitura da planilha `CTI2025.xlsx` (ou CSV) para trazer o faturamento de anos anteriores para dentro do BI.
+- **Super BI & DRE:** painel sem scroll no desktop com 4 abas (`Visão & DRE`, `Preços & Cenários`, `Comparar & Previsão`, `Oficina & Dados`), custo da não-qualidade (retrabalho), curva ABC, ponto de equilíbrio, mapa de calor semanal, comparação entre períodos, simulador de reajuste, previsão em três cenários e exportação para PDF, XLSX e CSV.
+- **Importação de histórico:** leitura de planilhas XLSX ou CSV para trazer o faturamento de anos anteriores para dentro do BI.
 - **Catálogo, ficha técnica e estoque:** serviços, produtos e insumos, ficha técnica (BOM) com custo médio ponderado, combos com margem real e kardex de movimentações. Estoque baixo ou negativo gera alerta, mas não bloqueia o técnico.
-- **Contas a pagar:** despesas fixas e recorrentes, com projeção de caixa para os próximos 15 dias.
+- **Custos & Fechamento:** gestão integrada de contas a pagar por categoria, sugestões automáticas de reposição de estoque pelo giro real, manutenção preventiva de equipamentos, fechamento mensal consolidado e projeção de liquidez em 15 dias.
 - **Comissões:** opcional, para oficinas que trabalham com parceiros técnicos.
-- **Configurações:** operadores e auditoria, rede local e dispositivos conectados, impressora, cofre de backup, atualizações, diagnóstico do sistema e IA local.
+- **Configurações (hub unificado):** operadores e auditoria paginada, rede local e dispositivos conectados, impressora e sound design local, cofre de backup, atualizações, diagnóstico do sistema e IA local.
 
 ### Módulos opcionais
 
@@ -70,6 +70,7 @@ O inicializador verifica se o Node.js está instalado, instala dependências na 
 - **`[4]` Auditoria + Testes:** executa `npm run audit` e `npm test`.
 - **`[5]` Gerar Release ZIP:** audita, testa e gera o pacote + `manifest.json` em `releases/`.
 - **`[6]` Pasta de Backups:** abre `data/backups/`.
+- **`[7]` Reiniciar Servidor:** reinicia o servidor na porta configurada para aplicar alterações.
 
 Também aceita argumentos diretos (ideal para criar um atalho na Área de Trabalho que abre direto sem passar pelo menu):
 
@@ -78,8 +79,13 @@ Também aceita argumentos diretos (ideal para criar um atalho na Área de Trabal
 - `iniciar.bat server` — sobe apenas o servidor silencioso
 - `iniciar.bat test` — executa auditoria e testes
 - `iniciar.bat release` — executa auditoria, testes e gera o ZIP em `releases/`
+- `iniciar.bat restart` — reinicia o servidor na porta ativa
 
-Quando uma atualização é aplicada pela interface, o servidor encerra com o código 75 e o `iniciar.bat` o reinicia automaticamente. Para usar outra porta, defina a variável de ambiente `PORT` antes de executar ou altere em Configurações > Rede LAN.
+Quando uma atualização é aplicada pela interface (ou agendada para a próxima abertura), o servidor encerra com o código 75 e o `iniciar.bat` o reinicia automaticamente. Para usar outra porta, defina a variável de ambiente `PORT` antes de executar ou altere em Configurações > Rede LAN.
+
+### Instalação limpa em um computador novo
+
+Baixe o arquivo `cti-pro-crm-vX.Y.Z-instalador.zip` na página de **Releases** do GitHub, extraia em uma pasta dedicada (por exemplo `C:\CTI_Pro`, evitando pastas sincronizadas em nuvem para o banco ativo) e execute `iniciar.bat`.
 
 ### Pela linha de comando
 
@@ -98,7 +104,8 @@ Scripts disponíveis:
 | `npm run dev` | Inicia o servidor e reinicia ao alterar `server.js` ou `src/` |
 | `npm test` | Executa as suítes de teste (`node --test`) |
 | `npm run audit` | Verifica limite de linhas por arquivo e ausência de emojis |
-| `npm run release:zip` | Gera o pacote de atualização em `releases/` |
+| `npm run release:zip` | Gera o pacote de atualização + `manifest.json` em `releases/` |
+| `npm run release:installer` | Gera o pacote completo para instalação limpa em `releases/` |
 
 ## Primeiro acesso
 
@@ -117,7 +124,7 @@ Depois disso, cada pessoa entra com login e senha próprios. Há dois perfis:
 
 O QR Code já contém o PIN, então o celular entra direto na tela de login. Pelo celular é possível usar a câmera para anexar fotos à OS. Alterações feitas em qualquer dispositivo aparecem nos demais em tempo real via WebSocket, sem fechar formulários que estejam sendo preenchidos.
 
-A conexão é HTTP simples dentro da rede local. HTTPS local está registrado como melhoria futura em `INSIGHTS.md`.
+A conexão é HTTP simples dentro da rede local.
 
 ## Atalhos de teclado
 
@@ -129,8 +136,8 @@ A conexão é HTTP simples dentro da rede local. HTTPS local está registrado co
 | `F6` | BI (somente no Modo Gestão) |
 | `F7` | QR Code para conectar celular |
 | `F8` | Modo Foco |
-| `F9` | Preferências |
-| `Ctrl+K` | Busca global (OS, clientes, catálogo e ações) |
+| `F9` | Configurações (Modo Gestão) ou menu do usuário (Modo Balcão) |
+| `Ctrl+K` | Busca global (OS, clientes, catálogo, comandos e barra de atalhos) |
 | `Ctrl+Y` | PDV |
 | `Ctrl+Z` | Desfazer a última mudança de status na bancada |
 | `Esc` | Fecha o modal aberto |
@@ -201,27 +208,24 @@ Os backups são arquivos `.ctibkp`, gerados com `VACUUM INTO`, verificados com `
 - Retenção configurável.
 - A restauração cria um backup preventivo antes de substituir o banco e aplica as migrações pendentes em seguida.
 
-Envio direto para S3/R2 e WebDAV está registrado como melhoria futura em `INSIGHTS.md`.
-
 ## Atualizações
 
 O sistema verifica novas versões pelo GitHub Releases (informando `usuario/repositorio`) ou por um `manifest.json` em qualquer URL. Também aceita o envio manual de um `.zip` para instalação sem internet.
 
-Ao aplicar uma atualização, o sistema:
+Ao detectar uma atualização em segundo plano, o sistema baixa e valida o SHA-256 sem interromper o atendimento, deixando o gestor escolher entre **Instalar Agora**, **Instalar na Próxima Abertura** ou **Decidir Depois**. Ao aplicar, o sistema:
 
 1. cria um backup `pre-update`;
-2. baixa o pacote e confere o SHA-256;
-3. extrai os arquivos bloqueando caminhos fora do projeto e qualquer escrita em `data/`, `*.db` ou `*.ctibkp`;
-4. executa as migrações pendentes;
-5. reinicia o servidor (quando iniciado pelo `iniciar.bat`).
+2. confere a assinatura SHA-256 e bloqueia escrita fora do projeto ou em `data/`, `*.db` e `*.ctibkp`;
+3. extrai os arquivos atualizados e executa as migrações pendentes;
+4. reinicia o servidor automaticamente (quando iniciado pelo `iniciar.bat`, código 75).
 
 Sem internet, a verificação falha silenciosamente e o sistema continua funcionando.
 
 ### Publicando uma nova versão
 
-1. Atualize o campo `version` em `package.json`.
-2. Execute `npm run release:zip`. O pacote e o manifesto são gerados em `releases/`, contendo apenas `server.js`, `package.json`, `iniciar.bat`, `src/`, `public/` e `scripts/`.
-3. Crie a tag e a release no GitHub e anexe o `.zip` gerado.
+1. Atualize o campo `version` em `package.json`, registre no `DEVLOG.md` e valide `npm run audit` e `npm test`.
+2. Crie e envie a tag `vX.Y.Z` para o GitHub (`git tag -a vX.Y.Z -m "..." && git push origin main --tags`).
+3. O workflow `.github/workflows/release.yml` executa auditoria e testes, gera os dois `.zip` (`release:zip` e `release:installer`) e publica automaticamente a GitHub Release com `sha256:` na descrição.
 
 ## Impressão
 
@@ -242,13 +246,10 @@ npm run audit
 
 Os testes usam o executor nativo `node --test` e estão organizados por fase de desenvolvimento (`tests/phase1.test.js` a `tests/phase6.test.js`). A auditoria verifica se nenhum arquivo passa de 600 linhas e se não há emojis no repositório.
 
-## Documentação interna
+## Documentação
 
 | Arquivo | Conteúdo |
 | :--- | :--- |
-| [`AGENTS.md`](AGENTS.md) | Regras de arquitetura, segurança e código que todo contribuidor deve seguir |
+| [`AGENTS.md`](AGENTS.md) | Regras de arquitetura, segurança, releases e código do projeto |
 | [`DESIGN.md`](DESIGN.md) | Sistema visual: temas, tipografia, cores, componentes e responsividade |
-| [`PLANO_MESTRE_FINAL.md`](PLANO_MESTRE_FINAL.md) | Visão do produto, decisões de escopo e roadmap por fases |
-| [`PLANO_BI_DASHBOARD.md`](PLANO_BI_DASHBOARD.md) | Especificação da próxima etapa: dashboard e evolução do BI |
-| [`DEVLOG.md`](DEVLOG.md) | Registro do que foi entregue em cada fase |
-| [`INSIGHTS.md`](INSIGHTS.md) | Melhorias identificadas e ainda não implementadas |
+| [`DEVLOG.md`](DEVLOG.md) | Registro histórico do que foi entregue em cada versão |

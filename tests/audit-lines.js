@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const ALLOWED_EXTS = new Set(['.js', '.css', '.html', '.sql', '.md', '.bat']);
-const IGNORED_DIRS = new Set(['node_modules', '.git', 'backups', 'media', 'releases']);
+const IGNORED_DIRS = new Set(['node_modules', '.git', 'backups', 'media', 'releases', 'desenvolvimento']);
 const IGNORED_REL_PREFIXES = ['public/vendor/'];
 const MAX_LINES = 600;
 const EMOJI_RE = /[\u2600-\u27BF]|[\uD800-\uDBFF][\uDC00-\uDFFF]/;
