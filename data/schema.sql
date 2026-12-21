@@ -142,6 +142,22 @@ CREATE TABLE IF NOT EXISTS clientes_telefones (
 
 CREATE INDEX IF NOT EXISTS idx_cli_tel_cliente ON clientes_telefones(cliente_id, ativo);
 
+CREATE TABLE IF NOT EXISTS cliente_badges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  codigo TEXT NOT NULL UNIQUE,
+  nome TEXT NOT NULL,
+  cor TEXT NOT NULL DEFAULT 'accent' CHECK (cor IN ('accent', 'ok', 'warn', 'danger', 'info', 'neutral')),
+  descricao TEXT,
+  permitir_manual INTEGER NOT NULL DEFAULT 1 CHECK (permitir_manual IN (0, 1)),
+  auto_ativo INTEGER NOT NULL DEFAULT 0 CHECK (auto_ativo IN (0, 1)),
+  logica_regras TEXT NOT NULL DEFAULT 'ALL' CHECK (logica_regras IN ('ALL', 'ANY')),
+  regras_json TEXT NOT NULL DEFAULT '[]',
+  mostrar_filtro INTEGER NOT NULL DEFAULT 1 CHECK (mostrar_filtro IN (0, 1)),
+  ordem INTEGER NOT NULL DEFAULT 0,
+  ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+  criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 -- 6. Catalogo Unificado (Servicos, Produtos e Insumos BOM)
 CREATE TABLE IF NOT EXISTS catalogo_itens (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -254,6 +270,8 @@ CREATE TABLE IF NOT EXISTS ordens_servico (
   pronto_em TEXT,
   entregue_em TEXT,
   cancelado_em TEXT,
+  oculta_fila_data TEXT NOT NULL DEFAULT '',
+  oculta_fila_status TEXT NOT NULL DEFAULT '',
   ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
 );
 
@@ -543,3 +561,16 @@ CREATE INDEX IF NOT EXISTS idx_os_pendencias_pdv ON ordens_servico(ativo, eh_orc
 CREATE INDEX IF NOT EXISTS idx_wpp_fila_os ON whatsapp_fila_logs(os_id, ativo);
 CREATE INDEX IF NOT EXISTS idx_wpp_fila_cliente ON whatsapp_fila_logs(cliente_id, ativo, criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_bom_insumo ON ficha_tecnica_bom(insumo_id, ativo);
+
+-- 22. Fotos do Catalogo (Servicos, Produtos e Insumos - WebP em data/media/catalogo/)
+CREATE TABLE IF NOT EXISTS catalogo_fotos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL REFERENCES catalogo_itens(id),
+  caminho_arquivo TEXT NOT NULL,
+  tamanho_bytes INTEGER NOT NULL DEFAULT 0,
+  eh_ativa INTEGER NOT NULL DEFAULT 0 CHECK (eh_ativa IN (0, 1)),
+  criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalogo_fotos_item ON catalogo_fotos(item_id, ativo, eh_ativa);

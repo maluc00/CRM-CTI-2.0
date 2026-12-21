@@ -106,6 +106,7 @@ function deleteOrderPhoto(db, dataDir, osId, photoId, actor = {}) {
 }
 
 module.exports = {
+  parseWebpBuffer,
   saveOrderPhoto,
   deleteOrderPhoto
 };

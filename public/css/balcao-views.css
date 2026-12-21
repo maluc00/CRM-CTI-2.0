@@ -99,6 +99,100 @@
 
 /* Cartoes da Bancada & Modo Foco Cirurgico */
 .surgical-filters { margin-bottom: 12px; }
+.bench-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: var(--bg-canvas);
+  padding: 4px 0 6px;
+}
+.bench-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.bench-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.bench-inline-tabs {
+  border-bottom: none;
+  padding-bottom: 0;
+  padding-right: 8px;
+  border-right: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.bench-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.bench-search-compact {
+  width: 200px;
+  min-width: 140px;
+  min-height: 34px;
+  padding: 4px 10px;
+}
+.bench-kpi-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bench-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--bezel-inset), 0 1px 2px rgba(45, 40, 36, 0.04);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
+}
+@media (min-width: 1280px) {
+  .bench-toolbar-row { flex-wrap: nowrap; }
+  .bench-toolbar-left { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .bench-toolbar-left::-webkit-scrollbar { display: none; }
+  .bench-kpi-strip { flex-wrap: nowrap; }
+  .bench-toolbar-right { flex-wrap: nowrap; }
+}
+@media (max-width: 1360px) and (min-width: 1024px) {
+  .bench-surgical-label { display: none; }
+  .bench-search-compact { width: 165px; }
+}
+.bench-kpi-pill.is-static { cursor: default; }
+.bench-kpi-pill:not(.is-static):hover { border-color: var(--accent-color); }
+.bench-kpi-pill:not(.is-static):active { transform: scale(0.97); }
+.bench-kpi-pill.is-active { border-color: var(--accent-color); background-color: var(--accent-soft); }
+.bench-kpi-pill.is-warn .bench-kpi-extra { color: var(--status-warn); font-weight: 600; }
+.bench-kpi-pill.is-danger { border-color: var(--status-danger-border); background-color: var(--status-danger-soft); }
+.bench-kpi-pill.is-danger .bench-kpi-val { color: var(--status-danger); }
+.bench-kpi-pill.is-ok .bench-kpi-val { color: var(--status-ok); }
+.bench-kpi-label { color: var(--text-secondary); font-weight: 600; font-size: 11.5px; }
+.bench-kpi-val { font-size: 13.5px; }
+.bench-kpi-extra { font-size: 11px; color: var(--text-tertiary); }
+.bench-kpi-clear {
+  border: none;
+  background: transparent;
+  color: var(--accent-color);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
 .surgical-layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 12px; align-items: start; }
 .surgical-queue { max-height: calc(100dvh - 220px); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .surgical-queue-item { width: 100%; text-align: left; padding: 10px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-elevated); cursor: pointer; display: flex; flex-direction: column; gap: 4px; color: inherit; }

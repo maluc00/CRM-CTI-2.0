@@ -159,7 +159,6 @@
         }
       });
     } catch (err) {
-      const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }
@@ -287,7 +286,7 @@
               <span id="usb-detect-status" class="form-hint"></span>
             </div>
             <div>
-              <button type="button" class="btn btn-sm" id="btn-printer-blocks">Personalizar Blocos do Recibo</button>
+              <button type="button" class="btn btn-sm" id="btn-printer-blocks">Editar Layout & Preview ao Vivo</button>
             </div>
           </section>
 
@@ -362,7 +361,11 @@
       });
 
       container.querySelector('#btn-printer-blocks')?.addEventListener('click', () => {
-        global.CTI_PRINTER.openPrintBlocksEditorModal(printer, () => renderAjustes(container, ctx, opts));
+        if (global.CTI_PRINT_COMPOSER) {
+          global.CTI_PRINT_COMPOSER.open({ ...s, printer_config: printer }, () => renderAjustes(container, ctx, opts));
+        } else {
+          global.CTI_PRINTER.openPrintBlocksEditorModal(printer, () => renderAjustes(container, ctx, opts));
+        }
       });
 
       container.querySelector('#cfg-sound-enabled')?.addEventListener('change', (ev) => {
@@ -560,7 +563,6 @@
       });
       container.querySelector('#btn-refresh-raiox')?.addEventListener('click', () => renderDiagnostico(container, opts));
     } catch (err) {
-      const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }

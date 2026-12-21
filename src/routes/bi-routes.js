@@ -2,12 +2,18 @@
 
 const express = require('express');
 const { requireOperator, requireGestao } = require('../middleware/security-middleware');
-const { getDashboardPulse } = require('../services/dashboard-pulse-service');
+const {
+  getDashboardPulse,
+  hideQueueOrderToday,
+  unhideQueueOrder,
+  unhideAllQueueToday
+} = require('../services/dashboard-pulse-service');
 const {
   getOpsAndQualityMetrics,
   simulateWhatIfScenario,
   simulateProfitGoalReverse
 } = require('../services/bi-ops-quality-service');
+const { getBiAnnualSummary } = require('../services/bi-annual-summary-service');
 const {
   getBiDashboard,
   simulatePriceAdjustment,
@@ -48,8 +54,36 @@ function createBiRouter({ db, rootDir, syncHub }) {
       const includeExecutive = req.operator?.perfil === 'GESTAO' || Boolean(req.gestaoElevated);
       res.json(getDashboardPulse(db, {
         dominio: req.query?.dominio || 'ALL',
-        includeExecutive
+        includeExecutive,
+        page: req.query?.page || 1,
+        pageSize: req.query?.pageSize || 10,
+        showHidden: req.query?.showHidden === '1' || req.query?.showHidden === 'true',
+        search: req.query?.search || ''
       }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/dashboard/queue/:osId/hide-today', requireOperator, (req, res, next) => {
+    try {
+      res.json(hideQueueOrderToday(db, req.params.osId));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/dashboard/queue/:osId/unhide', requireOperator, (req, res, next) => {
+    try {
+      res.json(unhideQueueOrder(db, req.params.osId));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/dashboard/queue/unhide-all', requireOperator, (_req, res, next) => {
+    try {
+      res.json(unhideAllQueueToday(db));
     } catch (err) {
       next(err);
     }
@@ -58,6 +92,14 @@ function createBiRouter({ db, rootDir, syncHub }) {
   router.get('/bi/dashboard', requireGestao, (req, res, next) => {
     try {
       res.json(getBiDashboard(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bi/annual-summary', requireGestao, (req, res, next) => {
+    try {
+      res.json(getBiAnnualSummary(db, req.query || {}));
     } catch (err) {
       next(err);
     }

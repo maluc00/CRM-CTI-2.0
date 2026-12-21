@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch-path=server.js --watch-path=src server.js",
-    "test": "node --test tests/phase0-masks-integrity.test.js tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests/phase4.test.js tests/phase5.test.js tests/phase6.test.js tests/wave1-security-integrity.test.js tests/wave2-ux-db-pokayoke.test.js tests/wave3-usability-rescue.test.js tests/wave35-backup-cloud-updater.test.js tests/wave4-dashboard-superbi.test.js",
+    "test": "node --test tests/phase0-masks-integrity.test.js tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests/phase4.test.js tests/phase5.test.js tests/phase6.test.js tests/wave1-security-integrity.test.js tests/wave2-ux-db-pokayoke.test.js tests/wave3-usability-rescue.test.js tests/wave35-backup-cloud-updater.test.js tests/wave4-dashboard-superbi.test.js tests/wave5-catalog-ux.test.js",
     "audit": "node tests/audit-lines.js",
     "release:zip": "node scripts/build-release-zip.js",
     "release:installer": "node scripts/build-release-zip.js --installer"

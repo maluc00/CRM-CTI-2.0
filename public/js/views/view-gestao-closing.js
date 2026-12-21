@@ -128,7 +128,7 @@
 
   async function renderRestockAndEquipmentTab(container, onReload) {
     const { escapeHtml, Toast, ActionDialog } = global.CTI_UI;
-    container.innerHTML = global.CTI_UI.renderViewSkeleton('Cruzando estoque BOM e manutenção de equipamentos...');
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Cruzando estoque e manutenção de equipamentos...');
 
     try {
       const [restockRes, eqRes] = await Promise.all([
@@ -274,10 +274,34 @@
         </div>
 
         <section class="kpi-grid" style="margin-bottom:12px;">
-          <article class="card kpi-card"><span class="eyebrow">Faturamento do Mês</span><strong class="kpi-value mono">${fmtMoney(ent.receita_bruta)}</strong><span class="kpi-foot">Líquida (pós taxas): ${fmtMoney(ent.receita_liquida)}</span></article>
-          <article class="card kpi-card"><span class="eyebrow">Custos & Contas Pagas</span><strong class="kpi-value mono">${fmtMoney(Number(sai.despesas_pagas || 0) + Number(sai.custo_bom || 0) + Number(sai.comissoes_pagas || 0))}</strong><span class="kpi-foot">Contas pagas: ${fmtMoney(sai.despesas_pagas)} | BOM: ${fmtMoney(sai.custo_bom)}</span></article>
-          <article class="card kpi-card"><span class="eyebrow">Lucro Real do Mês</span><strong class="kpi-value mono">${fmtMoney(res.lucro_liquido)}</strong><span class="kpi-foot">Margem: ${fmtPct(res.margem_pct)} | Pendente: ${fmtMoney(sai.despesas_pendentes)}</span></article>
+          <article class="card kpi-card"><span class="eyebrow">Entrou (Bruto)</span><strong class="kpi-value mono">${fmtMoney(ent.receita_bruta)}</strong><span class="kpi-foot">Pós taxas: ${fmtMoney(ent.receita_liquida)}</span></article>
+          <article class="card kpi-card"><span class="eyebrow">Já Saiu (Caixa)</span><strong class="kpi-value mono">${fmtMoney(Number(sai.despesas_pagas || 0) + Number(sai.custo_bom || 0) + Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0) + Number(ent.taxas_cartao || 0))}</strong><span class="kpi-foot">Contas: ${fmtMoney(sai.despesas_pagas)} | Mat.: ${fmtMoney(sai.custo_bom)}</span></article>
+          <article class="card kpi-card"><span class="eyebrow">Resultado Real</span><strong class="kpi-value mono ${Number(res.lucro_liquido || 0) >= 0 ? 'bi-delta-pos' : 'bi-delta-neg'}">${fmtMoney(res.lucro_liquido)}</strong><span class="kpi-foot">Margem: ${fmtPct(res.margem_pct)} · Em aberto: ${fmtMoney(sai.despesas_pendentes)}</span></article>
           <article class="card kpi-card"><span class="eyebrow">Livre p/ Retirada</span><strong class="kpi-value mono">${fmtMoney(res.saldo_livre_prolabore)}</strong><span class="kpi-foot">Reserva estoque sug.: ${fmtMoney(res.reserva_estoque_sugerida)}</span></article>
+        </section>
+
+        <section class="card card-pad auth-form" style="margin-bottom:12px;">
+          <div class="list-card-top" style="flex-wrap:wrap;">
+            <div>
+              <strong>Cascata DRE do Mês (Regime de Caixa)</strong>
+              <p class="form-hint">Somente o que já entrou e já saiu no período. Contas ainda em aberto aparecem separadas abaixo.</p>
+            </div>
+            <span class="badge mono">${escapeHtml(data.competencia)}</span>
+          </div>
+          ${global.CTI_DASH_SVG.renderDreWaterfallSvg({
+            receita_bruta: ent.receita_bruta,
+            taxas_cartao: ent.taxas_cartao,
+            custo_bom: sai.custo_bom,
+            despesas_pagas: sai.despesas_pagas,
+            comissoes_pagas: sai.comissoes_pagas,
+            custo_nao_qualidade: sai.custo_nao_qualidade
+          })}
+          <div class="dash-liq-summary" style="padding:8px 10px;">
+            <div><span class="form-hint">Taxas Cartão</span><strong class="mono">${fmtMoney(ent.taxas_cartao)}</strong></div>
+            <div><span class="form-hint">Materiais OS</span><strong class="mono">${fmtMoney(sai.custo_bom)}</strong></div>
+            <div><span class="form-hint">Contas Pagas</span><strong class="mono">${fmtMoney(sai.despesas_pagas)}</strong></div>
+            <div><span class="form-hint">Comissões / Retrab.</span><strong class="mono">${fmtMoney(Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0))}</strong></div>
+          </div>
         </section>
 
         <div class="grid-2">

@@ -5,6 +5,16 @@ const { normalizePhoneE164, formatPhoneBr, isLandlineBr, normalizeCep, normalize
 const { canonicalKey, preferAccentedLabel } = require('../utils/text-canonical');
 const { logAudit } = require('./audit-service');
 const { ValidationError } = require('./settings-service');
+const {
+  listClientBadges,
+  computeClientStatsMap,
+  enrichClientWithBadges
+} = require('./client-badges-service');
+const { buildClientDossier } = require('./client-dossier-service');
+
+function getTodayIso(db) {
+  return db.prepare("SELECT date('now', 'localtime') AS d").get().d;
+}
 
 const WALKIN_PHONE = '+5500000000000';
 
@@ -73,10 +83,14 @@ function checkClientWarrantyAlert(db, clientId) {
   }));
 }
 
-function listClients(db, filters = {}) {
-  const limit = Math.max(1, Math.min(200, Number(filters.limit || 60)));
+function listClientsPaginated(db, filters = {}) {
+  const rawPageSize = Number(filters.pageSize || filters.limit || 20);
+  const pageSize = Math.max(1, Math.min(200, Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.round(rawPageSize) : 20));
+  const page = Math.max(1, Number.isFinite(Number(filters.page)) ? Math.round(Number(filters.page)) : 1);
   const search = String(filters.search || '').trim();
   const letter = String(filters.letter || '').trim().toUpperCase();
+  const badgeFilter = String(filters.badge || '').trim().toLowerCase();
+  const sort = String(filters.sort || 'recente').trim().toLowerCase();
 
   const clauses = ['ativo = 1', 'telefone_e164 != ?'];
   const params = [WALKIN_PHONE];
@@ -97,18 +111,61 @@ function listClients(db, filters = {}) {
 
   if (letter && /^[A-Z]$/.test(letter)) {
     clauses.push('upper(unaccent(substr(nome, 1, 1))) = ?');
-    params.push(letter.toUpperCase());
+    params.push(letter);
   }
 
-  params.push(limit);
-  const rows = db.prepare(
-    `SELECT * FROM clientes
-     WHERE ${clauses.join(' AND ')}
-     ORDER BY nome COLLATE NOCASE ASC
-     LIMIT ?`
+  const allRows = db.prepare(
+    `SELECT * FROM clientes WHERE ${clauses.join(' AND ')} ORDER BY nome COLLATE NOCASE ASC`
   ).all(...params);
 
-  return rows.map(enrichClientRow);
+  const badgeDefs = listClientBadges(db, { includeInactive: false });
+  const todayIso = getTodayIso(db);
+  const statsMap = computeClientStatsMap(db, allRows.map((r) => r.id));
+
+  let enriched = allRows.map((row) => enrichClientWithBadges(enrichClientRow(row), badgeDefs, statsMap.get(Number(row.id)), todayIso));
+
+  if (badgeFilter) {
+    enriched = enriched.filter((c) => (c.badges || []).some((b) => String(b.codigo).toLowerCase() === badgeFilter));
+  }
+
+  const byName = (a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' });
+  enriched.sort((a, b) => {
+    if (sort === 'ltv_desc') return (b.ltv_acumulado - a.ltv_acumulado) || byName(a, b);
+    if (sort === 'os_desc') return ((b.total_os || 0) - (a.total_os || 0)) || byName(a, b);
+    if (sort === 'ticket_desc') return (b.ticket_medio - a.ticket_medio) || byName(a, b);
+    if (sort === 'score_desc') return (b.score_efetivo - a.score_efetivo) || (b.ltv_acumulado - a.ltv_acumulado) || byName(a, b);
+    if (sort === 'sumido') {
+      const da = a.dias_sem_voltar === null ? -1 : a.dias_sem_voltar;
+      const dbVal = b.dias_sem_voltar === null ? -1 : b.dias_sem_voltar;
+      return (dbVal - da) || byName(a, b);
+    }
+    if (sort === 'recente') {
+      const da = a.ultima_visita_em || '';
+      const dbVal = b.ultima_visita_em || '';
+      if (da !== dbVal) return dbVal.localeCompare(da);
+      return byName(a, b);
+    }
+    return byName(a, b);
+  });
+
+  const total = enriched.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(1, Math.min(totalPages, page));
+  const start = (safePage - 1) * pageSize;
+  const paged = enriched.slice(start, start + pageSize);
+
+  return {
+    clients: paged,
+    total,
+    page: safePage,
+    pageSize,
+    totalPages,
+    badges: badgeDefs
+  };
+}
+
+function listClients(db, filters = {}) {
+  return listClientsPaginated(db, { ...filters, sort: filters.sort || 'nome_asc', pageSize: filters.limit || 60, page: 1 }).clients;
 }
 
 function findClientByPhone(db, rawPhone) {
@@ -159,114 +216,12 @@ function findClientByPhone(db, rawPhone) {
   };
 }
 
-function getClientDossier(db, clientId) {
-  const row = db.prepare('SELECT * FROM clientes WHERE id = ? AND ativo = 1').get(Number(clientId));
-  if (!row) {
-    const err = new Error('Cliente nao encontrado.');
-    err.statusCode = 404;
-    throw err;
-  }
-
-  const client = enrichClientRow(row);
-  const orders = db.prepare(
-    `SELECT o.*,
-            (SELECT COUNT(*) FROM os_fotos f WHERE f.os_id = o.id AND f.ativo = 1) AS total_fotos
-     FROM ordens_servico o
-     WHERE o.cliente_id = ? AND o.ativo = 1
-     ORDER BY o.id DESC
-     LIMIT 50`
-  ).all(client.id);
-
-  const itemsStmt = db.prepare('SELECT id, descricao, tipo, quantidade, valor_total FROM os_itens WHERE os_id = ? AND ativo = 1');
-  const enrichedOrders = orders.map((o) => ({
-    ...o,
-    itens: itemsStmt.all(o.id),
-    locais_avaria: parseJsonSafe(o.locais_avaria_json, []),
-    estado_lentes: parseJsonSafe(o.estado_lentes_json, [])
-  }));
-
-  const rawServiceRows = db.prepare(
-    `SELECT oi.descricao, oi.valor_total
-     FROM os_itens oi
-     JOIN ordens_servico o ON o.id = oi.os_id
-     WHERE o.cliente_id = ? AND o.ativo = 1 AND o.status != 'CANCELADA' AND oi.ativo = 1`
-  ).all(client.id);
-  const serviceMap = new Map();
-  for (const sr of rawServiceRows) {
-    const key = canonicalKey(sr.descricao);
-    if (!key) continue;
-    const prev = serviceMap.get(key) || { descricao: sr.descricao, vezes: 0, total_gasto: 0 };
-    prev.descricao = preferAccentedLabel(prev.descricao, sr.descricao);
-    prev.vezes += 1;
-    prev.total_gasto = roundMoney(prev.total_gasto + Number(sr.valor_total || 0));
-    serviceMap.set(key, prev);
-  }
-  const topServices = [...serviceMap.values()]
-    .sort((a, b) => (b.vezes - a.vezes) || (b.total_gasto - a.total_gasto))
-    .slice(0, 3);
-
-  let historicoLegado = null;
-  if (client.telefone_e164 === '+5500000000001') {
-    const legRows = db.prepare(
-      `SELECT id, codigo_periodo, ano, mes, dominio, fonte_arquivo,
-              ROUND(receita_bruta, 2) AS receita_bruta,
-              pessoas_atendidas_pa, quantidade_servicos_qnt,
-              ROUND(ticket_medio, 2) AS ticket_medio,
-              breakdown_servicos_json, importado_em
-       FROM historico_consolidado_legado
-       WHERE ativo = 1
-       ORDER BY ano DESC, mes ASC`
-    ).all();
-    const svcMap = new Map();
-    const anosSet = new Set();
-    let recTotal = 0;
-    let paTotal = 0;
-    let qntTotal = 0;
-    const periodos = legRows.map((lr) => {
-      anosSet.add(lr.ano);
-      recTotal = roundMoney(recTotal + lr.receita_bruta);
-      paTotal += Number(lr.pessoas_atendidas_pa || 0);
-      qntTotal += Number(lr.quantidade_servicos_qnt || 0);
-      const bd = parseJsonSafe(lr.breakdown_servicos_json, {});
-      for (const [sName, info] of Object.entries(bd.servicos || {})) {
-        const cur = svcMap.get(sName) || { descricao: sName, vezes: 0, total_gasto: 0 };
-        cur.vezes += Number(info.qnt || 0);
-        cur.total_gasto = roundMoney(cur.total_gasto + Number(info.receita || 0));
-        svcMap.set(sName, cur);
-      }
-      return {
-        id: lr.id,
-        codigo_periodo: lr.codigo_periodo,
-        ano: lr.ano,
-        mes: lr.mes,
-        dominio: lr.dominio,
-        fonte_arquivo: lr.fonte_arquivo,
-        receita_bruta: lr.receita_bruta,
-        pessoas_atendidas_pa: lr.pessoas_atendidas_pa,
-        quantidade_servicos_qnt: lr.quantidade_servicos_qnt,
-        ticket_medio: lr.ticket_medio,
-        dias_trabalhados_dt: Number(bd.dias_trabalhados_dt || 0)
-      };
-    });
-    historicoLegado = {
-      total_periodos: periodos.length,
-      anos: [...anosSet].sort((a, b) => b - a),
-      receita_total: recTotal,
-      pa_total: paTotal,
-      qnt_total: qntTotal,
-      periodos,
-      top_servicos_historicos: [...svcMap.values()].sort((a, b) => b.total_gasto - a.total_gasto).slice(0, 6)
-    };
-  }
-
-  return {
-    client,
-    extra_phones: listClientPhones(db, client.id),
-    active_warranties: checkClientWarrantyAlert(db, client.id),
-    top_services: topServices,
-    orders: enrichedOrders,
-    historico_legado: historicoLegado
-  };
+function getClientDossier(db, clientId, orderOpts = {}) {
+  return buildClientDossier(db, clientId, orderOpts, {
+    enrichClientRow,
+    listClientPhones,
+    checkClientWarrantyAlert
+  });
 }
 
 function createClient(db, payload = {}, actor = {}) {
@@ -558,6 +513,7 @@ module.exports = {
   ensureWalkInClient,
   checkClientWarrantyAlert,
   listClients,
+  listClientsPaginated,
   findClientByPhone,
   getClientDossier,
   createClient,

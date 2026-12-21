@@ -238,35 +238,29 @@
           <div class="nav-scroll">
             <div class="nav-group">
               <div class="eyebrow nav-section-label">Balcão</div>
-              ${nav.balcaoItems.map((item) => {
-                const info = getRouteInfo(item.id, item.label);
-                return `
-                  <button type="button" class="nav-item ${state.currentRoute === item.id ? 'is-active' : ''}" data-nav="${item.id}" title="${escapeHtml(`${info.title} — ${info.desc}`)}">
+              ${nav.balcaoItems.map((item) => `
+                  <button type="button" class="nav-item ${state.currentRoute === item.id ? 'is-active' : ''}" data-nav="${item.id}" data-nav-tooltip="${escapeHtml(item.label)}" aria-label="${escapeHtml(item.label)}">
                     <span class="nav-item-main">
                       <span class="icon">${icon(item.icon)}</span>
                       <span class="nav-label">${escapeHtml(item.label)}</span>
                     </span>
                     ${item.shortcut ? `<span class="kbd nav-kbd">${item.shortcut}</span>` : ''}
                   </button>
-                `;
-              }).join('')}
+                `).join('')}
             </div>
 
             ${isGestao && gestaoMainItems.length > 0 ? `
               <div class="nav-group">
                 <div class="eyebrow nav-section-label">Gestão</div>
-                ${gestaoMainItems.map((item) => {
-                  const info = getRouteInfo(item.id, item.label);
-                  return `
-                    <button type="button" class="nav-item ${state.currentRoute === item.id ? 'is-active' : ''}" data-nav="${item.id}" title="${escapeHtml(`${info.title} — ${info.desc}`)}">
+                ${gestaoMainItems.map((item) => `
+                    <button type="button" class="nav-item ${state.currentRoute === item.id ? 'is-active' : ''}" data-nav="${item.id}" data-nav-tooltip="${escapeHtml(item.label)}" aria-label="${escapeHtml(item.label)}">
                       <span class="nav-item-main">
                         <span class="icon">${icon(item.icon)}</span>
                         <span class="nav-label">${escapeHtml(item.label)}</span>
                       </span>
                       ${item.shortcut ? `<span class="kbd nav-kbd">${item.shortcut}</span>` : ''}
                     </button>
-                  `;
-                }).join('')}
+                  `).join('')}
               </div>
             ` : ''}
           </div>
@@ -283,8 +277,15 @@
                 <span class="sidebar-quick-label">Backup Semanal</span>
               </button>
             ` : '')}
+            <button type="button" class="nav-item" id="btn-sidebar-shortcuts" data-nav-tooltip="Atalhos (?)" aria-label="Atalhos de teclado">
+              <span class="nav-item-main">
+                <span class="icon">${icon('info')}</span>
+                <span class="nav-label">Atalhos</span>
+              </span>
+              <span class="kbd nav-kbd">?</span>
+            </button>
             ${configItem ? `
-              <button type="button" class="nav-item ${state.currentRoute === configItem.id ? 'is-active' : ''}" data-nav="${configItem.id}" title="${escapeHtml(`${getRouteInfo(configItem.id, configItem.label).title} — ${getRouteInfo(configItem.id, configItem.label).desc}`)}">
+              <button type="button" class="nav-item ${state.currentRoute === configItem.id ? 'is-active' : ''}" data-nav="${configItem.id}" data-nav-tooltip="${escapeHtml(configItem.label)}" aria-label="${escapeHtml(configItem.label)}">
                 <span class="nav-item-main">
                   <span class="icon">${icon(configItem.icon)}</span>
                   <span class="nav-label">${escapeHtml(configItem.label)}</span>
@@ -317,10 +318,11 @@
           </header>
 
           <main class="main-content" data-morph-key="main-content">
-            <div class="collapsed-route-bar" data-morph-key="collapsed-route-bar">
-              <span class="collapsed-route-title">${escapeHtml(routeInfo.title)}</span>
-              <span class="collapsed-route-sep">/</span>
-              <span class="collapsed-route-desc">${escapeHtml(routeInfo.desc)}</span>
+            <div id="sim-mode-banner" class="sim-mode-banner" style="display:none;" role="status" aria-live="polite">
+              <span>Modo Simulação ativo — dados fictícios (banco separado). Para sair, acesse Configurações &gt; Simulador.</span>
+              <button type="button" class="sim-mode-banner-close" id="btn-dismiss-sim-banner" aria-label="Fechar aviso de simulação" title="Fechar aviso até reiniciar o aplicativo">
+                <span class="icon">${icon('close')}</span>
+              </button>
             </div>
             <div id="view-container" data-morph-skip="true" class="content-wrap ${state.currentRoute === 'bancada' ? 'content-wrap--kanban' : ''}"></div>
           </main>
@@ -507,11 +509,15 @@
         else document.getElementById('user-menu-wrap')?.classList.toggle('is-open');
       }
       else {
+        if (global.CTI_KEYBOARD?.handleKeyEvent(ev, {
+          navigate,
+          refreshView: () => renderAppShell({ forceViewRender: true, silent: true })
+        })) {
+          return;
+        }
         const active = document.activeElement;
         if (!active || !active.matches('input, select, textarea, [contenteditable="true"]')) {
-          if (!global.CTI_UI.ModalManager.hasOpen() && global.CTI_STATE.state.currentRoute === 'bancada') {
-            if (global.CTI_VIEW_BALCAO.handleBenchHotkey(ev.key, () => renderAppShell({ forceViewRender: true, silent: true }))) ev.preventDefault();
-          } else if (!global.CTI_UI.ModalManager.hasOpen() && ev.key.toLowerCase() === 'p') {
+          if (!global.CTI_UI.ModalManager.hasOpen() && ev.key.toLowerCase() === 'p') {
             const latestId = global.CTI_VIEW_BALCAO.getLatestOrderId();
             if (latestId) { ev.preventDefault(); global.CTI_PRINTER.printOrderById(latestId); }
           }
@@ -520,13 +526,39 @@
     });
   }
 
+  let simBannerActive = false;
+  let simBannerDismissed = false;
+  function updateSimBanner(isActive) {
+    simBannerActive = Boolean(isActive);
+    const el = document.getElementById('sim-mode-banner');
+    if (el) el.style.display = (simBannerActive && !simBannerDismissed) ? 'flex' : 'none';
+  }
+  document.addEventListener('click', (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest('#btn-dismiss-sim-banner')) {
+      simBannerDismissed = true;
+      updateSimBanner(simBannerActive);
+    }
+  });
+  function syncSimBannerFromServer() {
+    global.CTI_API.get('/api/system/simulator/status')
+      .then((res) => updateSimBanner(Boolean(res?.active)))
+      .catch(() => {});
+  }
+  global.CTI_APP_SIM_BANNER = updateSimBanner;
+
   global.CTI_API.setOnAuthRequired(() => loadStatusAndBoot());
   global.CTI_STATE.subscribe((_st, meta) => {
-    if (global.CTI_STATE.state.operator) renderAppShell(meta);
+    if (global.CTI_STATE.state.operator) {
+      renderAppShell(meta);
+      updateSimBanner(simBannerActive);
+    }
   });
   global.CTI_STATE.onWsEvent?.((msg) => {
     if (!msg) return;
-    if (msg.type === 'updater:available' || msg.type === 'updater:applied' || msg.type === 'vault:updated') {
+    if (msg.type === 'state:refresh') {
+      syncSimBannerFromServer();
+      renderAppShell({ forceViewRender: true, silent: true });
+    } else if (msg.type === 'updater:available' || msg.type === 'updater:applied' || msg.type === 'vault:updated') {
       refreshGestaoAlerts();
     } else if (msg.type === 'sync:clients' && msg.payload?.action === 'join' && msg.originClientId && msg.originClientId !== global.CTI_STATE.state.clientId) {
       global.CTI_AUDIO?.playLanJoin();
@@ -556,5 +588,8 @@
       navigate(nextHash);
     }
   });
-  global.addEventListener('DOMContentLoaded', () => loadStatusAndBoot());
+  global.addEventListener('DOMContentLoaded', () => {
+    loadStatusAndBoot().then?.(() => syncSimBannerFromServer());
+    setTimeout(syncSimBannerFromServer, 600);
+  });
 })(window);

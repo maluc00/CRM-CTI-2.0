@@ -252,7 +252,7 @@ test('Fase 3 - Clientes, OS Tri-Modal, Trava Flexivel BOM, Retrabalho, WebP e Im
   assert.equal(prev58.json.payload.has_lens_risk, true);
   assert.ok(prev58.json.payload.lines.some((l) => /^Data:\s\d{2}\/\d{2}\/\d{4}/.test(l)), 'Recibo deve exibir Data em DD/MM/AAAA');
   assert.ok(prev58.json.payload.lines.some((l) => l.includes('TERMO DE RISCO EM LENTES')));
-  assert.ok(prev58.json.payload.qr_svg.includes('<svg'));
+  assert.equal(prev58.json.payload.qr_svg, '');
 
   const prevLabel = await client.req('GET', `/api/printer/os/${osOrc.json.order.id}/preview?paper_width=50x30mm`);
   assert.equal(prevLabel.status, 200);

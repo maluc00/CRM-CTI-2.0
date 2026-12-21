@@ -1,0 +1,440 @@
+/* ==========================================================================
+   CTI PRO CRM - SERVICOS & ESTOQUE (CONTROLES, MODOS DE EXIBICAO & FOTOS)
+   ========================================================================== */
+
+.cat-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cat-search-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+}
+
+.cat-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.cat-search-wrap .form-control {
+  padding-left: 34px;
+}
+
+.cat-search-ico {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.cat-tools-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cat-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  padding: 2px;
+  gap: 2px;
+}
+
+.cat-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cat-view-btn.is-active {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+}
+
+.cat-view-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.th-sort-btn:hover {
+  color: var(--accent-color);
+}
+
+.th-sort-btn.is-sorted {
+  color: var(--accent-color);
+}
+
+.cat-sort-arrow {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.cat-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-muted);
+  display: block;
+  flex-shrink: 0;
+}
+
+.cat-thumb-empty {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background-color: var(--bg-elevated);
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cat-thumb-empty svg {
+  width: 16px;
+  height: 16px;
+}
+
+.cat-item-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cat-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  gap: 12px;
+  padding: 14px;
+}
+
+.cat-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cat-item-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cat-card-photo {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.cat-card-photo-empty {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background-color: var(--bg-card);
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cat-card-photo-empty svg {
+  width: 20px;
+  height: 20px;
+}
+
+.cat-card-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+
+.cat-compact-list {
+  display: flex;
+  flex-direction: column;
+  divide-y: none;
+}
+
+.cat-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.cat-compact-row:last-child {
+  border-bottom: none;
+}
+
+.cat-compact-metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.cat-cols-anchor {
+  position: relative;
+}
+
+.cat-cols-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  min-width: 220px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-modal, var(--shadow-card));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cat-col-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 6px;
+}
+
+.cat-col-opt:hover {
+  background-color: var(--bg-elevated);
+}
+
+/* Busca inteligente (combobox) */
+.cat-picker {
+  position: relative;
+}
+
+.cat-picker-results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 80;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-card);
+  display: none;
+}
+
+.cat-picker-results.is-open {
+  display: block;
+}
+
+.cat-picker-opt {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  padding: 8px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.cat-picker-opt:last-child {
+  border-bottom: none;
+}
+
+.cat-picker-opt:hover,
+.cat-picker-opt.is-active {
+  background-color: var(--accent-soft);
+  color: var(--accent-color);
+}
+
+/* Linhas de compra em lote & itens do combo */
+.cat-lines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.cat-batch-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.5fr) 82px 104px 102px 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cat-combo-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 82px 92px 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cat-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cat-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-summary-cell strong {
+  font-size: 14.5px;
+}
+
+/* Galeria de fotos no modal do item */
+.cat-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.cat-photo-tile {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cat-photo-tile.is-active {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color);
+}
+
+.cat-photo-tile img {
+  width: 100%;
+  height: 86px;
+  object-fit: cover;
+  display: block;
+  cursor: pointer;
+}
+
+.cat-photo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 6px;
+}
+
+.cat-modal-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+.cat-pagination-wrap {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 760px) {
+  .cat-search-wrap {
+    max-width: none;
+  }
+  .cat-batch-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cat-batch-row > :first-child {
+    grid-column: 1 / -1;
+  }
+  .cat-combo-row {
+    grid-template-columns: 1fr 78px auto 34px;
+  }
+  .cat-cards-grid {
+    grid-template-columns: 1fr;
+    padding: 10px;
+  }
+}

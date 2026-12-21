@@ -1,4 +1,4 @@
-'use strict';
+  'use strict';
 
 const { roundMoney } = require('../utils/money');
 const { cleanDisplayText, canonicalKey } = require('../utils/text-canonical');
@@ -6,6 +6,9 @@ const { logAudit } = require('./audit-service');
 const { ValidationError, getFullSettings } = require('./settings-service');
 const { getDomainFilterForMode } = require('./catalog-lookup-service');
 const { listScopedCombos, saveCombo: saveComboCore, deactivateCombo } = require('./combo-service');
+const { buildActivePhotoMap } = require('./catalog-media-service');
+const { buildUsage30dMap, getCatalogItemHistory, listCatalogMovements } = require('./catalog-history-service');
+const { registerPurchaseCmp: regCmpCore, registerPurchaseBatch: regBatchCore, registerStockAdjustment: regAdjCore } = require('./catalog-stock-service');
 
 const VALID_ITEM_TYPES = ['SERVICO', 'PRODUTO', 'INSUMO'];
 const VALID_DOMAINS = ['OPTICA', 'CUTELARIA', 'AMBOS'];
@@ -13,28 +16,24 @@ const VALID_DOMAINS = ['OPTICA', 'CUTELARIA', 'AMBOS'];
 function roundQty(val) {
   const normalized = typeof val === 'string' ? val.trim().replace(',', '.') : val;
   const num = Number(normalized);
-  if (!Number.isFinite(num)) throw new ValidationError('Quantidade invalida.');
+  if (!Number.isFinite(num)) throw new ValidationError('Quantidade inválida.');
   return Math.round((num + Number.EPSILON) * 1000) / 1000;
 }
 
 function resolveCatalogScope(operationMode, requestedDomain = 'ALL') {
   const modeAllowed = getDomainFilterForMode(operationMode);
   const req = String(requestedDomain || 'ALL').toUpperCase();
-  if (operationMode === 'HYBRID' && (req === 'OPTICA' || req === 'CUTELARIA')) {
-    return [req, 'AMBOS'];
-  }
+  if (operationMode === 'HYBRID' && (req === 'OPTICA' || req === 'CUTELARIA')) return [req, 'AMBOS'];
   return modeAllowed;
 }
 
 function assertDomainAllowed(operationMode, dominio) {
-  if (!VALID_DOMAINS.includes(dominio)) {
-    throw new ValidationError(`Dominio invalido: ${dominio}`);
-  }
+  if (!VALID_DOMAINS.includes(dominio)) throw new ValidationError(`Domínio inválido: ${dominio}`);
   if (operationMode === 'OPTICAL_ONLY' && dominio === 'CUTELARIA') {
-    throw new ValidationError('Modo atual (Somente Optica) bloqueia itens de Cutelaria.');
+    throw new ValidationError('Modo atual (Somente Óptica) bloqueia itens de Cutelaria.');
   }
   if (operationMode === 'CUTLERY_ONLY' && dominio === 'OPTICA') {
-    throw new ValidationError('Modo atual (Somente Cutelaria) bloqueia itens de Optica.');
+    throw new ValidationError('Modo atual (Somente Cutelaria) bloqueia itens de Óptica.');
   }
 }
 
@@ -70,8 +69,10 @@ function computeBomMap(db) {
   return map;
 }
 
-function enrichItem(row, bomMap) {
+function enrichItem(row, bomMap, photoMap = null, usage30Map = null) {
   const bomItens = bomMap.get(row.id) || [];
+  const photo = photoMap ? (photoMap.get(row.id) || null) : null;
+  const giro30d = usage30Map ? Number(usage30Map.get(row.id) || 0) : 0;
   const preco = roundMoney(row.preco_venda);
   const cmp = roundMoney(row.custo_medio_ponderado);
   const bomCost = bomItens.length > 0
@@ -101,6 +102,10 @@ function enrichItem(row, bomMap) {
     garantia_dias: Number(row.garantia_dias),
     sla_padrao_minutos: Number(row.sla_padrao_minutos),
     frequencia_uso: Number(row.frequencia_uso),
+    giro_30d: giro30d,
+    foto_ativa_id: photo?.foto_ativa_id || null,
+    foto_ativa_url: photo?.foto_ativa_url || '',
+    total_fotos: Number(photo?.total_fotos || 0),
     bom_itens: bomItens
   };
 }
@@ -110,6 +115,8 @@ function listCatalogData(db, requestedDomain = 'ALL') {
   const itemDomains = resolveCatalogScope(settings.operation_mode, requestedDomain);
   const ph = itemDomains.map(() => '?').join(', ');
   const bomMap = computeBomMap(db);
+  const photoMap = buildActivePhotoMap(db);
+  const usage30Map = buildUsage30dMap(db);
 
   const allActiveRows = db.prepare(
     `SELECT id, codigo_sku, tipo, dominio, nome_tecnico, abreviacao_balcao,
@@ -125,21 +132,29 @@ function listCatalogData(db, requestedDomain = 'ALL') {
   const allEnrichedById = new Map();
   const scopedItems = [];
   for (const row of allActiveRows) {
-    const item = enrichItem(row, bomMap);
+    const item = enrichItem(row, bomMap, photoMap, usage30Map);
     allEnrichedById.set(item.id, item);
     if (itemDomains.includes(item.dominio)) scopedItems.push(item);
   }
 
   const combos = listScopedCombos(db, itemDomains, allEnrichedById);
+  const movCountRow = db.prepare(
+    `SELECT COUNT(*) AS total
+     FROM estoque_movimentacoes m
+     JOIN catalogo_itens c ON c.id = m.item_id
+     WHERE c.dominio IN (${ph})`
+  ).get(...itemDomains);
   const recentMovements = db.prepare(
-    `SELECT m.id, m.item_id, m.tipo_movimento, m.quantidade,
+    `SELECT m.id, m.item_id, m.os_id, m.tipo_movimento, m.quantidade,
             ROUND(m.custo_unitario, 2) AS custo_unitario,
             ROUND(m.cmp_anterior, 2) AS cmp_anterior,
             ROUND(m.cmp_novo, 2) AS cmp_novo,
             m.estoque_anterior, m.estoque_posterior, m.observacao, m.criado_em,
-            c.codigo_sku, c.abreviacao_balcao, c.dominio, c.unidade
+            c.codigo_sku, c.nome_tecnico, c.abreviacao_balcao, c.dominio, c.unidade, c.tipo AS item_tipo,
+            os.codigo_os
      FROM estoque_movimentacoes m
      JOIN catalogo_itens c ON c.id = m.item_id
+     LEFT JOIN ordens_servico os ON os.id = m.os_id
      WHERE c.dominio IN (${ph})
      ORDER BY m.id DESC LIMIT 40`
   ).all(...itemDomains);
@@ -155,6 +170,7 @@ function listCatalogData(db, requestedDomain = 'ALL') {
       totalProdutos: scopedItems.filter((i) => i.tipo === 'PRODUTO').length,
       totalInsumos: scopedItems.filter((i) => i.tipo === 'INSUMO').length,
       totalCombos: combos.length,
+      totalMovimentacoes: Number(movCountRow?.total || 0),
       rupturas: scopedItems.filter((i) => i.alerta_ruptura).length
     }
   };
@@ -188,9 +204,7 @@ function syncServiceBomCosts(db, insumoId = null) {
 
   for (const srv of targetServices) {
     const info = calcStmt.get(srv.id);
-    if (info && Number(info.total_linhas) > 0) {
-      updStmt.run(roundMoney(info.custo_bom), srv.id);
-    }
+    if (info && Number(info.total_linhas) > 0) updStmt.run(roundMoney(info.custo_bom), srv.id);
   }
 }
 
@@ -200,20 +214,20 @@ function saveCatalogItem(db, payload = {}, itemId = null, actor = {}) {
     ? db.prepare('SELECT * FROM catalogo_itens WHERE id = ? AND ativo = 1').get(Number(itemId))
     : null;
   if (itemId && !existing) {
-    const err = new Error('Item do catalogo nao encontrado.');
+    const err = new Error('Item não encontrado.');
     err.statusCode = 404;
     throw err;
   }
 
   const tipo = String(payload.tipo || existing?.tipo || 'SERVICO').toUpperCase();
-  if (!VALID_ITEM_TYPES.includes(tipo)) throw new ValidationError(`Tipo de item invalido: ${tipo}`);
+  if (!VALID_ITEM_TYPES.includes(tipo)) throw new ValidationError(`Tipo de item inválido: ${tipo}`);
 
   const defaultDom = settings.operation_mode === 'CUTLERY_ONLY' ? 'CUTELARIA' : 'OPTICA';
   const dominio = String(payload.dominio || existing?.dominio || defaultDom).toUpperCase();
   assertDomainAllowed(settings.operation_mode, dominio);
 
   const nomeTecnico = cleanDisplayText(payload.nome_tecnico ?? existing?.nome_tecnico ?? '', 120);
-  if (nomeTecnico.length < 2) throw new ValidationError('Nome tecnico deve ter ao menos 2 caracteres.');
+  if (nomeTecnico.length < 2) throw new ValidationError('Nome do item deve ter ao menos 2 caracteres.');
   const abreviacao = cleanDisplayText(payload.abreviacao_balcao ?? existing?.abreviacao_balcao ?? nomeTecnico, 48);
 
   const dupKey = canonicalKey(nomeTecnico);
@@ -222,17 +236,25 @@ function saveCatalogItem(db, payload = {}, itemId = null, actor = {}) {
   ).all(tipo, dominio);
   const duplicate = dupRows.find((r) => (!existing || r.id !== existing.id) && canonicalKey(r.nome_tecnico) === dupKey);
   if (duplicate) {
-    const err = new Error('Ja existe um item ativo no catalogo com este mesmo nome (com ou sem acento).');
+    const err = new Error('Já existe um item ativo com este mesmo nome (com ou sem acento).');
     err.statusCode = 409;
     err.code = 'ITEM_CATALOGO_DUPLICADO';
     throw err;
   }
-  const skuRaw = payload.codigo_sku !== undefined ? String(payload.codigo_sku).trim().toUpperCase() : existing?.codigo_sku;
+
+  const skuRaw = payload.codigo_sku !== undefined ? String(payload.codigo_sku).trim().toUpperCase().slice(0, 40) : existing?.codigo_sku;
   const codigoSku = skuRaw || generateNextSku(db, tipo, dominio);
+  const dupSku = db.prepare('SELECT id FROM catalogo_itens WHERE UPPER(codigo_sku) = ?').get(codigoSku);
+  if (dupSku && (!existing || dupSku.id !== existing.id)) {
+    const err = new Error(`Já existe um item usando o código ${codigoSku}.`);
+    err.statusCode = 409;
+    err.code = 'SKU_DUPLICADO';
+    throw err;
+  }
 
   const precoVenda = tipo === 'INSUMO' ? 0 : roundMoney(payload.preco_venda ?? existing?.preco_venda ?? 0);
   const cmpInicial = roundMoney(payload.custo_medio_ponderado ?? existing?.custo_medio_ponderado ?? 0);
-  if (precoVenda < 0 || cmpInicial < 0) throw new ValidationError('Valores monetarios nao podem ser negativos.');
+  if (precoVenda < 0 || cmpInicial < 0) throw new ValidationError('Valores monetários não podem ser negativos.');
 
   const estoqueAtual = tipo === 'SERVICO' ? 0 : roundQty(payload.estoque_atual ?? existing?.estoque_atual ?? 0);
   const estoqueMinimo = tipo === 'SERVICO' ? 0 : roundQty(payload.estoque_minimo ?? existing?.estoque_minimo ?? 0);
@@ -272,9 +294,9 @@ function saveCatalogItem(db, payload = {}, itemId = null, actor = {}) {
       );
       for (const b of bomItens) {
         const insumo = db.prepare("SELECT id FROM catalogo_itens WHERE id = ? AND tipo = 'INSUMO' AND ativo = 1").get(Number(b.insumo_id));
-        if (!insumo) throw new ValidationError(`Insumo BOM invalido: ${b.insumo_id}`);
+        if (!insumo) throw new ValidationError(`Material inválido: ${b.insumo_id}`);
         const qty = roundQty(b.quantidade_consumida);
-        if (qty <= 0) throw new ValidationError('Quantidade BOM deve ser maior que zero.');
+        if (qty <= 0) throw new ValidationError('Quantidade de material deve ser maior que zero.');
         insBom.run(targetId, insumo.id, qty);
       }
       if (bomItens.length > 0) syncServiceBomCosts(db, null);
@@ -293,117 +315,27 @@ function saveCatalogItem(db, payload = {}, itemId = null, actor = {}) {
     return targetId;
   })();
 
-  return enrichItem(db.prepare('SELECT * FROM catalogo_itens WHERE id = ?').get(savedId), computeBomMap(db));
+  return enrichItem(db.prepare('SELECT * FROM catalogo_itens WHERE id = ?').get(savedId), computeBomMap(db), buildActivePhotoMap(db), buildUsage30dMap(db));
 }
 
-function registerPurchaseCmp(db, payload = {}, actor = {}) {
-  const item = db
-    .prepare("SELECT * FROM catalogo_itens WHERE id = ? AND ativo = 1 AND tipo IN ('INSUMO', 'PRODUTO')")
-    .get(Number(payload.item_id));
-  if (!item) throw new ValidationError('Item de estoque (Insumo ou Produto) nao encontrado.');
+const stockHelpers = { roundQty, syncServiceBomCosts, enrichItem, computeBomMap };
+const registerPurchaseCmp = (db, payload, actor) => regCmpCore(db, payload, actor, stockHelpers);
+const registerPurchaseBatch = (db, payload, actor) => regBatchCore(db, payload, actor, stockHelpers);
+const registerStockAdjustment = (db, payload, actor) => regAdjCore(db, payload, actor, stockHelpers);
 
-  const qty = roundQty(payload.quantidade);
-  if (qty <= 0) throw new ValidationError('Quantidade da compra deve ser maior que zero.');
-
-  let totalPago;
-  let custoUnitario;
-  if (payload.valor_pago !== undefined && payload.valor_pago !== null && payload.valor_pago !== '') {
-    totalPago = roundMoney(payload.valor_pago);
-    if (totalPago < 0) throw new ValidationError('Valor pago nao pode ser negativo.');
-    custoUnitario = roundMoney(totalPago / qty);
-  } else if (payload.custo_unitario !== undefined && payload.custo_unitario !== null && payload.custo_unitario !== '') {
-    custoUnitario = roundMoney(payload.custo_unitario);
-    if (custoUnitario < 0) throw new ValidationError('Custo unitario nao pode ser negativo.');
-    totalPago = roundMoney(qty * custoUnitario);
-  } else {
-    throw new ValidationError('Informe valor_pago ou custo_unitario da compra.');
-  }
-
-  const estoqueAnterior = roundQty(item.estoque_atual);
-  const cmpAnterior = roundMoney(item.custo_medio_ponderado);
-  const estoquePosterior = roundQty(estoqueAnterior + qty);
-  const cmpNovo = estoqueAnterior <= 0
-    ? custoUnitario
-    : roundMoney(((estoqueAnterior * cmpAnterior) + totalPago) / estoquePosterior);
-  const observacao = String(payload.observacao || `Entrada compra (${qty} ${item.unidade} por R$ ${totalPago.toFixed(2)})`).trim().slice(0, 220);
-
-  const movement = db.transaction(() => {
-    db.prepare('UPDATE catalogo_itens SET estoque_atual = ?, custo_medio_ponderado = ROUND(?, 2) WHERE id = ?')
-      .run(estoquePosterior, cmpNovo, item.id);
-
-    const movRes = db.prepare(
-      `INSERT INTO estoque_movimentacoes (
-        item_id, operador_id, tipo_movimento, quantidade, custo_unitario,
-        cmp_anterior, cmp_novo, estoque_anterior, estoque_posterior, observacao
-      ) VALUES (?, ?, 'ENTRADA_COMPRA', ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?, ?, ?)`
-    ).run(item.id, actor.id || null, qty, custoUnitario, cmpAnterior, cmpNovo, estoqueAnterior, estoquePosterior, observacao);
-
-    if (item.tipo === 'INSUMO') syncServiceBomCosts(db, item.id);
-
-    logAudit(db, {
-      operadorId: actor.id || null,
-      operadorNome: actor.nome || 'SISTEMA',
-      modulo: 'CATALOGO',
-      acao: 'ENTRADA_COMPRA_CMP',
-      entidade: 'catalogo_itens',
-      entidadeId: item.id,
-      resumo: `Compra ${qty} ${item.unidade} de ${item.nome_tecnico} -> CMP R$ ${cmpNovo.toFixed(2)}`,
-      ipOrigem: actor.ipOrigem || '127.0.0.1'
-    });
-    return db.prepare('SELECT * FROM estoque_movimentacoes WHERE id = ?').get(Number(movRes.lastInsertRowid));
-  })();
-
-  return { item: enrichItem(db.prepare('SELECT * FROM catalogo_itens WHERE id = ?').get(item.id), computeBomMap(db)), movement };
+function getItemHistory(db, itemId) {
+  const photoMap = buildActivePhotoMap(db);
+  const usage30Map = buildUsage30dMap(db);
+  return getCatalogItemHistory(db, itemId, {
+    computeBomMap,
+    enrichItem: (row, bm) => enrichItem(row, bm, photoMap, usage30Map)
+  });
 }
 
-function registerStockAdjustment(db, payload = {}, actor = {}) {
-  const item = db
-    .prepare("SELECT * FROM catalogo_itens WHERE id = ? AND ativo = 1 AND tipo IN ('INSUMO', 'PRODUTO')")
-    .get(Number(payload.item_id));
-  if (!item) throw new ValidationError('Item de estoque nao encontrado.');
-
-  const motivo = String(payload.motivo || '').trim();
-  if (motivo.length < 3) throw new ValidationError('Informe motivo valido (minimo 3 caracteres) para ajuste.');
-
-  const estoqueAnterior = roundQty(item.estoque_atual);
-  let estoquePosterior;
-  if (payload.nova_quantidade !== undefined && payload.nova_quantidade !== null && payload.nova_quantidade !== '') {
-    estoquePosterior = roundQty(payload.nova_quantidade);
-  } else if (payload.delta_quantidade !== undefined && payload.delta_quantidade !== null && payload.delta_quantidade !== '') {
-    estoquePosterior = roundQty(estoqueAnterior + Number(payload.delta_quantidade));
-  } else {
-    throw new ValidationError('Informe nova_quantidade ou delta_quantidade.');
-  }
-
-  if (estoquePosterior < 0) throw new ValidationError('Estoque posterior nao pode ficar negativo.');
-  if (estoquePosterior === estoqueAnterior) throw new ValidationError('Nova quantidade deve ser diferente da atual.');
-
-  const delta = roundQty(estoquePosterior - estoqueAnterior);
-  const cmpAtual = roundMoney(item.custo_medio_ponderado);
-
-  const movement = db.transaction(() => {
-    db.prepare('UPDATE catalogo_itens SET estoque_atual = ? WHERE id = ?').run(estoquePosterior, item.id);
-    const res = db.prepare(
-      `INSERT INTO estoque_movimentacoes (
-        item_id, operador_id, tipo_movimento, quantidade, custo_unitario,
-        cmp_anterior, cmp_novo, estoque_anterior, estoque_posterior, observacao
-      ) VALUES (?, ?, 'AJUSTE_MANUAL', ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?, ?, ?)`
-    ).run(item.id, actor.id || null, delta, cmpAtual, cmpAtual, cmpAtual, estoqueAnterior, estoquePosterior, motivo.slice(0, 220));
-
-    logAudit(db, {
-      operadorId: actor.id || null,
-      operadorNome: actor.nome || 'SISTEMA',
-      modulo: 'CATALOGO',
-      acao: 'AJUSTE_ESTOQUE',
-      entidade: 'catalogo_itens',
-      entidadeId: item.id,
-      resumo: `Ajuste ${item.nome_tecnico}: ${estoqueAnterior} -> ${estoquePosterior} (${motivo})`,
-      ipOrigem: actor.ipOrigem || '127.0.0.1'
-    });
-    return db.prepare('SELECT * FROM estoque_movimentacoes WHERE id = ?').get(Number(res.lastInsertRowid));
-  })();
-
-  return { item: enrichItem(db.prepare('SELECT * FROM catalogo_itens WHERE id = ?').get(item.id), computeBomMap(db)), movement };
+function listScopedMovements(db, query = {}) {
+  const settings = getFullSettings(db);
+  const itemDomains = resolveCatalogScope(settings.operation_mode, query.dominio || 'ALL');
+  return listCatalogMovements(db, itemDomains, query);
 }
 
 function saveCombo(db, payload, comboId = null, actor = {}) {
@@ -413,7 +345,7 @@ function saveCombo(db, payload, comboId = null, actor = {}) {
 function deactivateCatalogItem(db, id, actor = {}) {
   const existing = db.prepare('SELECT id, nome_tecnico FROM catalogo_itens WHERE id = ? AND ativo = 1').get(Number(id));
   if (!existing) {
-    const err = new Error('Item nao encontrado.');
+    const err = new Error('Item não encontrado.');
     err.statusCode = 404;
     throw err;
   }
@@ -435,8 +367,11 @@ function deactivateCatalogItem(db, id, actor = {}) {
 
 module.exports = {
   listCatalogData,
+  listScopedMovements,
+  getItemHistory,
   saveCatalogItem,
   registerPurchaseCmp,
+  registerPurchaseBatch,
   registerStockAdjustment,
   saveCombo,
   deactivateCatalogItem,

@@ -419,6 +419,15 @@
         function bindEventsOnce() {
           if (mount.dataset.chkBound === '1') return;
           mount.dataset.chkBound = '1';
+          const pickClientByName = (picked) => {
+            selectedClient = picked;
+            nomeVal = picked.nome || '';
+            phoneVal = global.CTI_FMT ? global.CTI_FMT.maskPhoneBr(picked.telefone_formatado || picked.telefone_e164 || '') : (picked.telefone_formatado || picked.telefone_e164 || '');
+            render();
+            lookupPhone(phoneVal);
+          };
+          mount._onPickClientByName = pickClientByName;
+          global.CTI_CLIENT_NAME_SUGGEST?.bindBlurClose(mount);
 
           mount.addEventListener('click', async (ev) => {
             const modeBtn = ev.target.closest('[data-chk-mode]');
@@ -472,7 +481,14 @@
             else if (t.hasAttribute('data-batch-qty')) batchRows[Number(t.getAttribute('data-batch-qty'))].quantidade = Number(t.value || 1);
             else if (t.hasAttribute('data-batch-val')) batchRows[Number(t.getAttribute('data-batch-val'))].valor_unitario = pMoney(t.value);
             else if (t.id === 'chk-client-phone') { phoneVal = t.value; const d = phoneVal.replace(/\D/g, ''); if (selectedClient && String(selectedClient.telefone_e164 || '').replace(/\D/g, '').slice(-Math.min(11, d.length)) !== d.slice(-Math.min(11, d.length))) { selectedClient = null; lastFrame = null; warranties = []; const nomeEl = mount.querySelector('#chk-client-nome'); if (nomeEl) { nomeEl.readOnly = false; nomeEl.style.background = ''; } } if (d.length >= 10) lookupPhone(phoneVal); }
-            else if (t.id === 'chk-client-nome') { if (!selectedClient || avulso) nomeVal = t.value; }
+            else if (t.id === 'chk-client-nome') {
+              if (!selectedClient && !avulso) {
+                nomeVal = t.value;
+                global.CTI_CLIENT_NAME_SUGGEST?.searchByName(t, nomeVal, pickClientByName);
+              } else if (avulso) {
+                nomeVal = t.value;
+              }
+            }
             else if (t.hasAttribute('data-cart-qty')) { cart[Number(t.getAttribute('data-cart-qty'))].quantidade = Math.max(1, Number(t.value || 1)); updateTotalsDom(); renderPayWidget(); }
             else if (t.id === 'chk-marca') marcaVal = t.value;
             else if (t.id === 'chk-medida') medidaVal = t.value;
@@ -555,7 +571,7 @@
             ctrl.close();
             Toast.show(`${res.order.codigo_os} criada com sucesso.`, 'ok');
             if (res.stockAlerts && res.stockAlerts.length > 0) {
-              Toast.show(`Alerta BOM: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4800);
+              Toast.show(`Alerta de Estoque: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4800);
             }
             if (printOnSave) global.CTI_PRINTER.printOrderById(res.order.id);
             if (shareWppImg && !avulso && res.order?.id) {

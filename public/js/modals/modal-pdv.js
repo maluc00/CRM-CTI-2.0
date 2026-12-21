@@ -424,7 +424,7 @@
               const trocoMsg = res.troco_total > 0 ? ` | Troco: ${formatMoney(res.troco_total)}` : '';
               Toast.show(`${os.codigo_os} recebida (${formatMoney(target)})${trocoMsg}`, 'ok', 4000);
               if (res.stockAlerts && res.stockAlerts.length > 0) {
-                Toast.show(`Alerta BOM: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4500);
+                Toast.show(`Alerta de Estoque: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4500);
               }
               ctrl.close();
               if (opts.onCompleted) opts.onCompleted(res);

@@ -41,13 +41,18 @@ const { createCatalogRouter } = require('./src/routes/catalog-routes');
 const { createBiRouter } = require('./src/routes/bi-routes');
 const { createWhatsappRouter } = require('./src/routes/whatsapp-routes');
 const { createVaultUpdaterRouter } = require('./src/routes/vault-updater-routes');
+const { createSimRouter } = require('./src/routes/sim-routes');
+const { readSimMarker, getPaths: getSimPaths } = require('./src/services/sim-engine-service');
 
 const WAL_MAINTENANCE_MS = 15 * 60 * 1000;
 
 function createAppServer(options = {}) {
+  const effectiveDataDir = options.dataDir || path.join(__dirname, 'data');
+  const simMarkerOnBoot = !options.dbPath ? readSimMarker(effectiveDataDir) : null;
+  const bootDbPath = options.dbPath || (simMarkerOnBoot ? getSimPaths(effectiveDataDir).demoDbPath : undefined);
   const { db, dbPath, dataDir, driverName } = initDatabase({
     dataDir: options.dataDir,
-    dbPath: options.dbPath
+    dbPath: bootDbPath
   });
 
   const sessionSecret = options.sessionSecret || crypto.randomBytes(32).toString('hex');
@@ -146,9 +151,10 @@ function createAppServer(options = {}) {
   app.use('/api', createOsRouter({ db, dataDir, syncHub }));
   app.use('/api', createPrinterRouter({ db, getPort }));
   app.use('/api', createCashRouter({ db, dataDir, syncHub }));
-  app.use('/api', createCatalogRouter({ db, syncHub }));
+  app.use('/api', createCatalogRouter({ db, syncHub, dataDir }));
   app.use('/api', createBiRouter({ db, rootDir: __dirname, syncHub }));
   app.use('/api', createWhatsappRouter({ db, syncHub }));
+  app.use('/api', createSimRouter({ db, dataDir, syncHub }));
 
   const requestRestart = typeof options.onRequestRestart === 'function'
     ? options.onRequestRestart
@@ -232,6 +238,7 @@ function createAppServer(options = {}) {
   if (bgEnabled) {
     const runBgAutoBackup = () => {
       try {
+        if (readSimMarker(dataDir)) return;
         const res = runScheduledAutoBackupIfDue(db, dataDir);
         if (res && !res.skipped && res.file_path) {
           uploadBackupToCloud(db, dataDir, { filePath: res.file_path, fileName: res.file_name, folder: 'automaticos' }).catch(() => {});

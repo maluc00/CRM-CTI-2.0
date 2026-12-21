@@ -115,6 +115,14 @@
           }
         }
 
+        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
+          scBtn.addEventListener('click', () => {
+            const targetId = scBtn.getAttribute('data-spot-shortcut');
+            const cmd = commands.find((c) => c.id === targetId);
+            if (cmd) executeItem(cmd);
+          });
+        }
+
         input.addEventListener('input', () => {
           currentQuery = input.value.trim();
           selectedIdx = 0;
@@ -124,26 +132,10 @@
           if (currentQuery.length < 2 || typeof asyncSearch !== 'function') {
             searchItems = [];
             renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
             return;
           }
 
           renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
           searchTimer = setTimeout(async () => {
             searchAbort = new AbortController();
             try {
@@ -151,14 +143,6 @@
               if (isClosed || !Array.isArray(results)) return;
               searchItems = results;
               renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
             } catch (_err) {
               // Ignora abort/erro transitório de busca
             }
@@ -171,26 +155,10 @@
             ev.preventDefault();
             selectedIdx = (selectedIdx + 1) % Math.max(1, filtered.length);
             renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
           } else if (ev.key === 'ArrowUp') {
             ev.preventDefault();
             selectedIdx = (selectedIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length);
             renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
           } else if (ev.key === 'Enter' && filtered[selectedIdx]) {
             ev.preventDefault();
             executeItem(filtered[selectedIdx]);
@@ -199,28 +167,12 @@
 
         renderList();
 
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
-
         if (typeof asyncFetchPending === 'function') {
           asyncFetchPending()
             .then((items) => {
               if (isClosed || !Array.isArray(items)) return;
               dynamicItems = items;
               renderList();
-
-        for (const scBtn of win.querySelectorAll('[data-spot-shortcut]')) {
-          scBtn.addEventListener('click', () => {
-            const targetId = scBtn.getAttribute('data-spot-shortcut');
-            const cmd = commands.find((c) => c.id === targetId);
-            if (cmd) executeItem(cmd);
-          });
-        }
             })
             .catch(() => {});
         }

@@ -3,18 +3,22 @@
 
   const CONFIG_TABS = [
     { id: 'geral', label: 'Geral & Impressora', icon: 'sliders', keywords: 'dominio optica cutelaria tema cor impressora bobina pix taxas ia ollama' },
+    { id: 'badges', label: 'Badges de Clientes', icon: 'users', keywords: 'badges etiquetas tags vip fiel sumido gatilho regra clientes' },
     { id: 'operadores', label: 'Operadores & Auditoria', icon: 'shield', keywords: 'usuarios senha login pin gestao sessoes auditoria' },
     { id: 'rede', label: 'Rede LAN & Celular', icon: 'wifi', keywords: 'wifi ip porta qr code celular servidor rede' },
     { id: 'cofre', label: 'Cofre & Atualizações', icon: 'database', keywords: 'backup nuvem drive onedrive restaurar git release zip atualizar' },
+    { id: 'simulador', label: 'Simulador (Dados Demo)', icon: 'bolt', keywords: 'simulador demo sandbox stress teste procedural falso' },
     { id: 'diagnostico', label: 'Diagnóstico Sistema', icon: 'activity', keywords: 'sqlite wal pragma integridade websocket raiox' }
   ];
 
   const LEGACY_CONFIG_ROUTE_MAP = {
     ajustes: 'geral',
     geral: 'geral',
+    badges: 'badges',
     operadores: 'operadores',
     rede: 'rede',
     cofre: 'cofre',
+    simulador: 'simulador',
     diagnostico: 'diagnostico'
   };
 
@@ -28,9 +32,9 @@
 
   function getGestaoNavItems(settings = {}) {
     const items = [
-      { id: 'bi', label: 'BI & DRE', icon: 'chart', shortcut: 'F6' },
-      { id: 'catalogo', label: 'Catálogo & BOM', icon: 'layers', shortcut: '' },
-      { id: 'contas-pagar', label: 'Custos & Fechamento', icon: 'calendar', shortcut: '' },
+      { id: 'bi', label: 'BI & Planejamento', icon: 'chart', shortcut: 'F6' },
+      { id: 'catalogo', label: 'Serviços & Estoque', icon: 'layers', shortcut: '' },
+      { id: 'contas-pagar', label: 'Contas & DRE', icon: 'calendar', shortcut: '' },
       { id: 'configuracoes', label: 'Configurações', icon: 'sliders', shortcut: '' }
     ];
     if (settings.partners_mode_enabled) {
@@ -420,9 +424,11 @@
 
   function renderConfigTabBody(bodyEl, tabId, ctx) {
     const opts = { embedded: true };
+    if (tabId === 'badges') return global.CTI_CLIENT_BADGES.renderBadgesManager(bodyEl, opts);
     if (tabId === 'operadores') return renderOperadores(bodyEl, opts);
     if (tabId === 'rede') return global.CTI_VIEW_GESTAO_CFG.renderRedeLan(bodyEl, opts);
     if (tabId === 'cofre') return global.CTI_VIEW_GESTAO_VAULT.renderCofreView(bodyEl, opts);
+    if (tabId === 'simulador') return global.CTI_VIEW_GESTAO_SIM.renderSimulatorTab(bodyEl, opts);
     if (tabId === 'diagnostico') return global.CTI_VIEW_GESTAO_CFG.renderDiagnostico(bodyEl, opts);
     return global.CTI_VIEW_GESTAO_CFG.renderAjustes(bodyEl, ctx, opts);
   }

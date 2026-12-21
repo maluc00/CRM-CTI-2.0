@@ -40,7 +40,9 @@
     const rawLines = Array.isArray(payload.lines) ? payload.lines : [];
     const lines = rawLines.length > 0 ? rawLines : [payload.codigo_os || 'Comprovante'];
     const accent = opts.accentColor || global.CTI_STATE?.state?.settings?.accent_color || '#0F766E';
-    const brandName = opts.brandName || global.CTI_STATE?.state?.settings?.brand_name || 'CTI Pro Oficina';
+    const brandName = payload.brand_name || opts.brandName || global.CTI_STATE?.state?.settings?.brand_name || 'CTI Pro Oficina';
+    const brandSlogan = payload.brand_slogan || global.CTI_STATE?.state?.settings?.brand_slogan || 'Comprovante Digital de Atendimento';
+    const subtitle = payload.header_title || brandSlogan;
 
     const width = 560;
     const scale = 2;
@@ -48,7 +50,7 @@
     const lineH = 22;
     const headerH = 88;
     const qrImg = await loadQrImage(payload.qr_svg);
-    const qrBoxH = qrImg ? 156 : 44;
+    const qrBoxH = qrImg ? 156 : 16;
     const bodyH = lines.length * lineH + 36;
     const height = headerH + bodyH + qrBoxH + 24;
 
@@ -78,7 +80,7 @@
 
     ctx.fillStyle = '#6B7280';
     ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('COMPROVANTE DIGITAL DE ATENDIMENTO', padX, 64);
+    ctx.fillText(String(subtitle).slice(0, 48).toUpperCase(), padX, 64);
 
     if (payload.codigo_os) {
       ctx.textAlign = 'right';
@@ -137,12 +139,6 @@
       ctx.font = '600 12px Consolas, "Courier New", monospace';
       ctx.fillText(`Rastreio: ${payload.codigo_os || ''}`, width / 2, qrY + qrSize + 20);
       ctx.textAlign = 'left';
-    } else {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#52525B';
-      ctx.font = '600 12px Consolas, "Courier New", monospace';
-      ctx.fillText(`OS: ${payload.codigo_os || ''}`, width / 2, footerTop + 26);
-      ctx.textAlign = 'left';
     }
 
     const dataUrl = canvas.toDataURL('image/png');
@@ -177,7 +173,7 @@
 
     let previewRes;
     try {
-      previewRes = await global.CTI_API.get(`/api/printer/os/${osId}/preview?paper_width=80mm`);
+      previewRes = await global.CTI_API.get(`/api/printer/os/${osId}/preview?paper_width=80mm&doc_type=CLIENT_DIGITAL`);
     } catch (err) {
       Toast.show(err.message, 'danger');
       return;

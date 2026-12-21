@@ -1,24 +1,65 @@
 (function attachClientsView(global) {
   'use strict';
 
+  const PREFS_KEY = 'cti_cli_list_prefs_v2';
+  const DEFAULT_PREFS = {
+    pageSize: 20,
+    sort: 'recente',
+    columns: ['telefone', 'ultima_visita', 'total_gasto']
+  };
+
+  const OPTIONAL_COLUMNS = [
+    { id: 'badges', label: 'Badges' },
+    { id: 'telefone', label: 'Telefone' },
+    { id: 'ultima_visita', label: 'Última visita' },
+    { id: 'total_gasto', label: 'Total gasto' },
+    { id: 'total_os', label: 'Atendimentos (OS)' },
+    { id: 'ticket_medio', label: 'Ticket médio' },
+    { id: 'score', label: 'Nota (1–5)' },
+    { id: 'aniversario', label: 'Aniversário' },
+    { id: 'cpf_cnpj', label: 'CPF / CNPJ' },
+    { id: 'apelido', label: 'Apelido / Ref.' }
+  ];
+
+  const SORT_OPTIONS = [
+    { id: 'recente', label: 'Mais recente' },
+    { id: 'sumido', label: 'Mais sumido' },
+    { id: 'ltv_desc', label: 'Maior gasto total' },
+    { id: 'os_desc', label: 'Mais atendimentos' },
+    { id: 'ticket_desc', label: 'Maior ticket médio' },
+    { id: 'score_desc', label: 'Maior nota (1–5)' },
+    { id: 'nome_asc', label: 'Nome (A–Z)' }
+  ];
+
+  function loadPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+      const cols = Array.isArray(raw.columns) ? raw.columns.filter((id) => OPTIONAL_COLUMNS.some((c) => c.id === id)) : DEFAULT_PREFS.columns;
+      const pageSize = Number(raw.pageSize);
+      return {
+        pageSize: Number.isFinite(pageSize) && pageSize >= 1 && pageSize <= 100 ? Math.round(pageSize) : DEFAULT_PREFS.pageSize,
+        sort: SORT_OPTIONS.some((s) => s.id === raw.sort) ? raw.sort : DEFAULT_PREFS.sort,
+        columns: cols.length ? cols : DEFAULT_PREFS.columns
+      };
+    } catch (_e) {
+      return { ...DEFAULT_PREFS, columns: [...DEFAULT_PREFS.columns] };
+    }
+  }
+
+  function savePrefs(p) {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+    } catch (_e) { /* noop */ }
+  }
+
   let searchCtrl = null;
   let searchTimer = null;
   let currentSearch = '';
   let currentLetter = '';
-
-  const STATUS_LABELS = {
-    FILA: 'Na Fila',
-    BANCADA: 'Em Bancada',
-    AGUARDANDO_PECA: 'Em Produção',
-    PRONTO: 'Pronto',
-    ENTREGUE: 'Entregue',
-    CANCELADA: 'Cancelada'
-  };
-
-  const DOMAIN_LABELS = {
-    OPTICA: 'Óptica',
-    CUTELARIA: 'Cutelaria'
-  };
+  let currentBadge = '';
+  let currentPage = 1;
+  let prefs = loadPrefs();
+  let lastBadges = [];
 
   function formatMoney(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
@@ -28,8 +69,11 @@
     return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '-');
   }
 
-  function formatDateTimeBr(iso) {
-    return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(iso) : (iso || '-');
+  function formatLastVisit(days) {
+    if (days === null || days === undefined) return 'Nunca';
+    if (days === 0) return 'Hoje';
+    if (days === 1) return 'Há 1d';
+    return `Há ${days}d`;
   }
 
   function openClientFormModal(client, onSaved) {
@@ -86,32 +130,23 @@
 
         const updatePhoneHint = () => {
           const d = global.CTI_FMT ? global.CTI_FMT.digitsOnly(telInput.value) : telInput.value.replace(/\D/g, '');
-          if (!d) { telHint.textContent = ''; telHint.className = 'form-hint'; return; }
-          if (d.length === 10 || (d.length === 11 && d[2] !== '9')) {
-            telHint.textContent = 'Linha fixa: WhatsApp bloqueado.';
-            telHint.className = 'form-hint';
-          } else if (d.length === 11 && d[2] === '9') {
-            telHint.textContent = 'WhatsApp / Celular válido.';
-            telHint.className = 'form-hint';
-          } else {
-            telHint.textContent = 'Informe DDD + número (10 ou 11 dígitos).';
-            telHint.className = 'form-hint';
-          }
+          if (!d) { telHint.textContent = ''; return; }
+          if (d.length === 10 || (d.length === 11 && d[2] !== '9')) telHint.textContent = 'Linha fixa: WhatsApp bloqueado.';
+          else if (d.length === 11 && d[2] === '9') telHint.textContent = 'WhatsApp / Celular válido.';
+          else telHint.textContent = 'Informe DDD + número (10 ou 11 dígitos).';
         };
-
         const updateCpfHint = () => {
           const d = global.CTI_FMT ? global.CTI_FMT.digitsOnly(cpfInput.value) : cpfInput.value.replace(/\D/g, '');
           if (!d) { cpfHint.textContent = ''; cpfHint.className = 'form-hint'; return; }
           if (d.length === 11 || d.length === 14) {
             const ok = global.CTI_FMT ? global.CTI_FMT.isValidCpfCnpj(d) : true;
-            cpfHint.textContent = ok ? (d.length === 11 ? 'CPF válido.' : 'CNPJ válido.') : 'CPF/CNPJ com dígito verificador inválido.';
+            cpfHint.textContent = ok ? (d.length === 11 ? 'CPF válido.' : 'CNPJ válido.') : 'CPF/CNPJ inválido.';
             cpfHint.className = ok ? 'form-hint' : 'form-error';
           } else {
-            cpfHint.textContent = `${d.length} dígito(s) informado(s) (11 para CPF ou 14 para CNPJ).`;
+            cpfHint.textContent = `${d.length} dígito(s) informado(s).`;
             cpfHint.className = 'form-hint';
           }
         };
-
         telInput.addEventListener('input', updatePhoneHint);
         cpfInput.addEventListener('input', updateCpfHint);
         updatePhoneHint();
@@ -128,7 +163,7 @@
             observacoes_tecnicas: win.querySelector('#cli-obs').value.trim()
           };
           if (payload.cpf_cnpj && global.CTI_FMT && !global.CTI_FMT.isValidCpfCnpj(payload.cpf_cnpj)) {
-            Toast.show('CPF/CNPJ inválido. Confira os dígitos informados.', 'danger');
+            Toast.show('CPF/CNPJ inválido. Confira os dígitos.', 'danger');
             saveBtn.disabled = false;
             return;
           }
@@ -153,297 +188,184 @@
     });
   }
 
-  function openNewClientModal(onSaved) {
-    return openClientFormModal(null, onSaved);
+  function openNewClientModal(onSaved) { return openClientFormModal(null, onSaved); }
+  function openEditClientModal(client, onSaved) { return openClientFormModal(client, onSaved); }
+  function openClientDossierModal(clientId, onAnyChange) {
+    return global.CTI_MODAL_CLIENT_DOSSIER.openClientDossierModal(clientId, onAnyChange);
   }
 
-  function openEditClientModal(client, onSaved) {
-    return openClientFormModal(client, onSaved);
+  function renderBadgeFilterOptions(badges) {
+    const { escapeHtml } = global.CTI_UI;
+    const visibleBadges = (badges || []).filter((b) => b.ativo && b.mostrar_filtro);
+    return `
+      <option value="" ${currentBadge === '' ? 'selected' : ''}>Todas badges</option>
+      ${visibleBadges.map((b) => `<option value="${escapeHtml(b.codigo)}" ${currentBadge === b.codigo ? 'selected' : ''}>${escapeHtml(b.nome)}</option>`).join('')}
+    `;
   }
 
-  async function openClientDossierModal(clientId, onAnyChange) {
-    const { ModalManager, ActionDialog, escapeHtml, Toast } = global.CTI_UI;
-    const { icon } = global.CTI_ICONS;
-
-    let dossier;
-    try {
-      dossier = await global.CTI_API.get(`/api/clients/${clientId}/dossier`);
-    } catch (err) {
-      Toast.show(err.message, 'danger');
-      return;
-    }
-
-    const c = dossier.client;
-    const extraPhones = dossier.extra_phones || [];
-    const orders = dossier.orders || [];
-    const warranties = dossier.active_warranties || [];
-
-    ModalManager.open({
-      size: 'lg',
-      title: `Prontuário: ${c.nome}`,
-      subtitle: `${c.telefone_formatado}${c.is_landline ? ' (Linha Fixa)' : ''} | Score: ${c.score_efetivo}/5`,
-      bodyHtml: `
-        <div class="dossier-grid">
-          <aside class="dossier-sidebar">
-            <div class="card card-pad">
-              <p class="eyebrow">Relacionamento</p>
-              <div class="list-card-top" style="margin-top:8px;">
-                <span>LTV Acumulado</span>
-                <strong class="mono">${formatMoney(c.ltv_acumulado)}</strong>
-              </div>
-              <div class="list-card-top" style="margin-top:4px;">
-                <span>Total de OS</span>
-                <strong class="mono">${c.total_os || 0}</strong>
-              </div>
-              ${c.apelido_referencia ? `<div class="list-card-top" style="margin-top:4px;"><span>Apelido / Ref.</span><strong>${escapeHtml(c.apelido_referencia)}</strong></div>` : ''}
-              ${c.cpf_cnpj ? `<div class="list-card-top" style="margin-top:4px;"><span>CPF / CNPJ</span><strong class="mono">${escapeHtml(c.cpf_cnpj)}</strong></div>` : ''}
-              ${c.data_nascimento ? `<div class="list-card-top" style="margin-top:4px;"><span>Nascimento</span><strong class="mono">${escapeHtml(formatDateBr(c.data_nascimento))}</strong></div>` : ''}
-              ${c.is_landline ? `<p class="badge badge-warn" style="margin-top:8px;">Linha fixa: WhatsApp bloqueado</p>` : ''}
-            </div>
-
-            ${c.observacoes_tecnicas ? `
-              <div class="warranty-alert-box" style="flex-direction:column; align-items:flex-start;">
-                <span>Cuidados Anatômicos / Notas:</span>
-                <span style="font-weight:400;">${escapeHtml(c.observacoes_tecnicas)}</span>
-              </div>
-            ` : ''}
-
-            ${warranties.length > 0 ? `
-              <div class="card card-pad">
-                <p class="eyebrow">Garantias Ativas (90d)</p>
-                ${warranties.map((w) => `<div class="form-hint mono" style="margin-top:4px;">${escapeHtml(w.codigo_os)} - ${escapeHtml(w.marca_modelo || 'Serviço')}</div>`).join('')}
-              </div>
-            ` : ''}
-
-            ${(dossier.top_services || []).length > 0 ? `
-              <div class="card card-pad">
-                <p class="eyebrow">Top 3 Serviços</p>
-                ${dossier.top_services.map((s) => `<div class="form-hint" style="margin-top:4px;">${s.vezes}x ${escapeHtml(s.descricao)}</div>`).join('')}
-              </div>
-            ` : ''}
-
-            <button type="button" class="btn btn-accent" id="dos-new-os">
-              <span class="icon">${icon('plus')}</span><span>Abrir Nova OS</span>
-            </button>
-            <button type="button" class="btn" id="dos-edit-client">
-              <span class="icon">${icon('edit')}</span><span>Editar Cliente</span>
-            </button>
-
-            <div class="card card-pad">
-              <div class="list-card-top">
-                <p class="eyebrow">Telefones Adicionais</p>
-                <button type="button" class="chip-btn" id="dos-add-phone">+ Telefone</button>
-              </div>
-              <div class="chip-grid" style="margin-top:8px;">
-                ${extraPhones.map((p) => `
-                  <span class="badge mono" style="gap:6px;">
-                    ${escapeHtml(p.telefone_formatado)}
-                    ${p.is_landline ? '<span class="badge badge-warn">Fixo</span>' : ''}
-                    <button type="button" class="btn-ghost" data-del-phone="${p.id}" aria-label="Remover telefone" style="border:none; cursor:pointer; padding:2px; display:inline-flex; align-items:center;"><span class="icon" style="width:12px;height:12px;">${icon('close')}</span></button>
-                  </span>
-                `).join('') || '<span class="form-hint">Nenhum telefone extra.</span>'}
-              </div>
-            </div>
-          </aside>
-
-          <section class="dossier-timeline">
-            ${dossier.historico_legado ? `
-              <p class="eyebrow">Histórico Consolidado Importado (${dossier.historico_legado.total_periodos} períodos)</p>
-              <article class="card card-pad">
-                <div class="list-card-top">
-                  <strong>Receita Total: <span class="mono">${formatMoney(dossier.historico_legado.receita_total)}</span></strong>
-                  <span class="badge badge-ok mono">PA: ${dossier.historico_legado.pa_total} | QNT: ${dossier.historico_legado.qnt_total}</span>
-                </div>
-                <div class="form-hint" style="margin-top:6px;">
-                  Top Serviços: ${(dossier.historico_legado.top_servicos_historicos || []).map((s) => `${escapeHtml(s.descricao)} (${s.vezes}x)`).join(', ') || '-'}
-                </div>
-              </article>
-              ${(dossier.historico_legado.periodos || []).slice(0, 12).map((p) => `
-                <article class="card card-pad">
-                  <div class="list-card-top">
-                    <strong class="mono">${escapeHtml(p.codigo_periodo)}</strong>
-                    <strong class="mono">${formatMoney(p.receita_bruta)}</strong>
-                  </div>
-                  <span class="form-hint mono">Fonte: ${escapeHtml(p.fonte_arquivo)} | PA: ${p.pessoas_atendidas_pa} | QNT: ${p.quantidade_servicos_qnt}</span>
-                </article>
-              `).join('')}
-            ` : ''}
-            <p class="eyebrow">Histórico de Ordens de Serviço (${orders.length})</p>
-            ${orders.map((o) => `
-              <article class="card card-pad">
-                <div class="list-card-top">
-                  <strong class="mono">${escapeHtml(o.codigo_os)}</strong>
-                  <span class="badge ${o.eh_garantia ? 'badge-danger' : 'badge-accent'}">${escapeHtml(o.eh_garantia ? 'Garantia' : (STATUS_LABELS[o.status] || o.status))}</span>
-                </div>
-                <p style="margin-top:4px;"><strong>${escapeHtml(o.marca_modelo || DOMAIN_LABELS[o.dominio] || o.dominio)}</strong> - ${escapeHtml((o.itens || []).map((i) => i.descricao).join(', '))}</p>
-                <div class="list-card-top" style="margin-top:8px;">
-                  <span class="form-hint mono">${escapeHtml(formatDateTimeBr(o.criado_em))} | ${formatMoney(o.valor_total)}</span>
-                  <div class="module-actions">
-                    <button type="button" class="btn btn-sm" data-dos-print="${o.id}">2ª Via</button>
-                    <button type="button" class="btn btn-sm" data-dos-open="${o.id}">Detalhes</button>
-                    ${o.status === 'ENTREGUE' ? `<button type="button" class="btn btn-sm btn-danger" data-dos-rework="${o.id}">Retrabalho</button>` : ''}
-                  </div>
-                </div>
-              </article>
-            `).join('') || '<div class="empty-state"><span>Nenhuma OS registrada para este cliente.</span></div>'}
-          </section>
-        </div>
-      `,
-      onMount: (win, ctrl) => {
-        win.querySelector('#dos-new-os').addEventListener('click', () => {
-          ctrl.close();
-          global.CTI_MODAL_CHECKIN.open({ client: c, onCreated: onAnyChange });
-        });
-        win.querySelector('#dos-edit-client').addEventListener('click', () => {
-          openEditClientModal(c, () => {
-            ctrl.close();
-            openClientDossierModal(c.id, onAnyChange);
-            if (onAnyChange) onAnyChange();
-          });
-        });
-        win.querySelector('#dos-add-phone').addEventListener('click', async () => {
-          const tel = await ActionDialog.prompt({
-            title: 'Adicionar Telefone Secundário',
-            label: 'WhatsApp ou telefone adicional',
-            inputType: 'tel',
-            inputMode: 'tel',
-            maxLength: 16,
-            mask: 'phone',
-            placeholder: '(11) 99999-9999',
-            minLength: 8,
-            confirmLabel: 'Adicionar'
-          });
-          if (!tel) return;
-          try {
-            await global.CTI_API.post(`/api/clients/${c.id}/phones`, { telefone: tel });
-            Toast.show('Telefone adicionado.', 'ok');
-            ctrl.close();
-            openClientDossierModal(c.id, onAnyChange);
-            if (onAnyChange) onAnyChange();
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-          }
-        });
-        for (const b of win.querySelectorAll('[data-del-phone]')) {
-          b.addEventListener('click', async () => {
-            const ok = await ActionDialog.confirm({
-              title: 'Remover Telefone Adicional?',
-              message: 'Deseja remover este telefone secundário do cadastro do cliente?',
-              confirmLabel: 'Remover',
-              danger: true
-            });
-            if (!ok) return;
-            try {
-              await global.CTI_API.del(`/api/clients/${c.id}/phones/${b.getAttribute('data-del-phone')}`);
-              Toast.show('Telefone removido.', 'ok');
-              ctrl.close();
-              openClientDossierModal(c.id, onAnyChange);
-              if (onAnyChange) onAnyChange();
-            } catch (err) {
-              Toast.show(err.message, 'danger');
-            }
-          });
-        }
-        for (const b of win.querySelectorAll('[data-dos-print]')) {
-          b.addEventListener('click', () => global.CTI_PRINTER.printOrderById(Number(b.getAttribute('data-dos-print')), { previewOnly: true }));
-        }
-        for (const b of win.querySelectorAll('[data-dos-open]')) {
-          b.addEventListener('click', () => {
-            ctrl.close();
-            global.CTI_MODAL_OS_DETAIL.open(Number(b.getAttribute('data-dos-open')), { onUpdated: onAnyChange });
-          });
-        }
-        for (const b of win.querySelectorAll('[data-dos-rework]')) {
-          b.addEventListener('click', () => {
-            const osObj = orders.find((o) => o.id === Number(b.getAttribute('data-dos-rework')));
-            if (!osObj) return;
-            ctrl.close();
-            global.CTI_MODAL_OS_DETAIL.openReworkModal(osObj, onAnyChange);
-          });
-        }
-      }
-    });
+  function renderTableCell(c, colId) {
+    const { escapeHtml } = global.CTI_UI;
+    if (colId === 'telefone') return `<td class="mono">${escapeHtml(c.telefone_formatado)}</td>`;
+    if (colId === 'ultima_visita') return `<td class="mono">${escapeHtml(formatLastVisit(c.dias_sem_voltar))}</td>`;
+    if (colId === 'total_gasto') return `<td class="mono">${formatMoney(c.ltv_acumulado)}</td>`;
+    if (colId === 'total_os') return `<td class="mono">${c.total_os || 0}</td>`;
+    if (colId === 'ticket_medio') return `<td class="mono">${formatMoney(c.ticket_medio)}</td>`;
+    if (colId === 'score') return `<td class="mono">${c.score_efetivo}/5</td>`;
+    if (colId === 'aniversario') return `<td class="mono">${escapeHtml(c.data_nascimento ? formatDateBr(c.data_nascimento).slice(0, 5) : '-')}</td>`;
+    if (colId === 'cpf_cnpj') return `<td class="mono">${escapeHtml(c.cpf_cnpj || '-')}</td>`;
+    if (colId === 'apelido') return `<td>${escapeHtml(c.apelido_referencia || '-')}</td>`;
+    return '';
   }
 
   async function renderClientsView(container, ctx = {}) {
     const { escapeHtml } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    prefs = loadPrefs();
 
     if (!ctx.silent || !container.querySelector('#cli-list-mount')) {
       container.innerHTML = `
         <section class="card card-pad" style="display:flex; flex-direction:column; gap:12px;">
-          <div class="module-toolbar">
-            <input id="cli-search-input" class="form-control" style="flex:1 1 260px; max-width:420px;" type="search" placeholder="Buscar por nome, telefone, CPF ou observação..." value="${escapeHtml(currentSearch)}" />
-            <button type="button" class="btn btn-accent" id="btn-cli-new">
-              <span class="icon">${icon('plus')}</span><span>Novo Cliente</span>
-            </button>
+          <div class="cli-toolbar-row">
+            <input id="cli-search-input" class="form-control" style="flex:1 1 250px; max-width:380px;" type="search" placeholder="Buscar nome, telefone, CPF ou nota..." value="${escapeHtml(currentSearch)}" />
+            <div class="cli-toolbar-controls">
+              <select id="cli-badge-select" class="form-select" style="width:146px; min-height:34px; padding:4px 8px;" aria-label="Filtrar por badge">
+                ${renderBadgeFilterOptions(lastBadges)}
+              </select>
+              <select id="cli-sort-select" class="form-select" style="width:162px; min-height:34px; padding:4px 8px;" aria-label="Ordenar clientes">
+                ${SORT_OPTIONS.map((s) => `<option value="${s.id}" ${prefs.sort === s.id ? 'selected' : ''}>${s.label}</option>`).join('')}
+              </select>
+
+              <details class="cli-popover-wrap" id="cli-az-details">
+                <summary class="btn btn-sm">${currentLetter ? `A–Z: ${escapeHtml(currentLetter)} ▾` : 'A–Z ▾'}</summary>
+                <div class="card cli-az-popover">
+                  <div class="az-bar">
+                    <button type="button" class="az-btn ${currentLetter === '' ? 'is-active' : ''}" data-az="">Todos</button>
+                    ${letters.map((l) => `<button type="button" class="az-btn ${currentLetter === l ? 'is-active' : ''}" data-az="${l}">${l}</button>`).join('')}
+                  </div>
+                </div>
+              </details>
+
+              <details class="cli-popover-wrap" id="cli-cols-details">
+                <summary class="btn btn-sm">Colunas ▾</summary>
+                <div class="card cli-cols-popover">
+                  ${OPTIONAL_COLUMNS.map((col) => `
+                    <label class="cli-chk-line">
+                      <input type="checkbox" data-cli-col="${col.id}" ${prefs.columns.includes(col.id) ? 'checked' : ''} />
+                      <span>${col.label}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </details>
+
+              <button type="button" class="btn btn-sm" id="btn-cli-badges">Badges</button>
+              <button type="button" class="btn btn-accent" id="btn-cli-new">
+                <span class="icon">${icon('plus')}</span><span>Novo Cliente</span>
+              </button>
+            </div>
           </div>
-          <div class="az-bar">
-            <button type="button" class="az-btn ${currentLetter === '' ? 'is-active' : ''}" data-az="">Todos</button>
-            ${letters.map((l) => `<button type="button" class="az-btn ${currentLetter === l ? 'is-active' : ''}" data-az="${l}">${l}</button>`).join('')}
-          </div>
+
           <div id="cli-list-mount"></div>
+          <div id="cli-pg-mount"></div>
         </section>
       `;
     }
 
     const listMount = container.querySelector('#cli-list-mount');
+    const badgeSel = container.querySelector('#cli-badge-select');
+    const pgMount = container.querySelector('#cli-pg-mount');
 
     async function loadList() {
       if (searchCtrl) searchCtrl.abort();
       searchCtrl = new AbortController();
       try {
-        const qs = new URLSearchParams();
+        const qs = new URLSearchParams({
+          page: String(currentPage),
+          pageSize: String(prefs.pageSize),
+          sort: prefs.sort
+        });
         if (currentSearch) qs.set('search', currentSearch);
         if (currentLetter) qs.set('letter', currentLetter);
+        if (currentBadge) qs.set('badge', currentBadge);
+
         const res = await global.CTI_API.get(`/api/clients?${qs.toString()}`, { signal: searchCtrl.signal });
         const rows = res.clients || [];
+        lastBadges = res.badges || lastBadges;
+        if (badgeSel) badgeSel.innerHTML = renderBadgeFilterOptions(lastBadges);
 
         if (rows.length === 0) {
           listMount.innerHTML = `
             <div class="empty-state">
               <strong>Nenhum cliente encontrado</strong>
-              <span>Cadastre um novo cliente ou ajuste a busca.</span>
-              ${currentSearch || currentLetter ? '<button type="button" class="btn btn-sm" id="btn-cli-clear-filter">Limpar Filtro</button>' : ''}
+              <span>Cadastre um novo cliente ou ajuste a busca e os filtros.</span>
+              ${currentSearch || currentLetter || currentBadge ? '<button type="button" class="btn btn-sm" id="btn-cli-clear-filter">Limpar Filtros</button>' : ''}
             </div>
           `;
+          if (pgMount) pgMount.innerHTML = '';
           return;
         }
+
+        const showBadges = prefs.columns.includes('badges');
+        const listBadges = (c) => (c.badges || []).filter((b) => String(b.codigo).toLowerCase() !== 'garantia-ativa');
+        const activeCols = OPTIONAL_COLUMNS.filter((col) => col.id !== 'badges' && prefs.columns.includes(col.id));
 
         listMount.innerHTML = `
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>Nome</th><th>Telefone</th><th class="col-hide-compact">Score</th><th>OS</th><th>LTV</th><th>Ação</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Cliente</th>
+                  ${activeCols.map((col) => `<th>${col.label}</th>`).join('')}
+                  <th>Ação</th>
+                </tr>
+              </thead>
               <tbody>
-                ${rows.map((c) => `
+                ${rows.map((c) => {
+                  const rowBadges = showBadges ? listBadges(c).slice(0, 3) : [];
+                  return `
                   <tr data-open-dossier="${c.id}" style="cursor:pointer;">
-                    <td><strong>${escapeHtml(c.nome)}</strong>${c.is_landline ? ' <span class="badge badge-warn">Fixo</span>' : ''}</td>
-                    <td class="mono">${escapeHtml(c.telefone_formatado)}</td>
-                    <td class="col-hide-compact mono">${c.score_efetivo}/5</td>
-                    <td class="mono">${c.total_os || 0}</td>
-                    <td class="mono">${formatMoney(c.ltv_acumulado)}</td>
+                    <td>
+                      <div class="cli-name-cell">
+                        <strong>${escapeHtml(c.nome)}</strong>
+                        ${c.is_landline ? '<span class="badge badge-warn">Fixo</span>' : ''}
+                        ${rowBadges.map((b) => global.CTI_CLIENT_BADGES.renderBadgePill(b)).join('')}
+                      </div>
+                    </td>
+                    ${activeCols.map((col) => renderTableCell(c, col.id)).join('')}
                     <td><button type="button" class="btn btn-sm" data-open-dossier="${c.id}">Prontuário</button></td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
           <div class="list-cards-mobile">
-            ${rows.map((c) => `
+            ${rows.map((c) => {
+              const cardBadges = showBadges ? listBadges(c).slice(0, 4) : [];
+              return `
               <article class="card list-card" data-open-dossier="${c.id}">
                 <div class="list-card-top">
                   <strong>${escapeHtml(c.nome)}${c.is_landline ? ' <span class="badge badge-warn">Fixo</span>' : ''}</strong>
                   <span class="badge mono">${formatMoney(c.ltv_acumulado)}</span>
                 </div>
-                <p class="mono form-hint">${escapeHtml(c.telefone_formatado)} | ${c.total_os || 0} OS</p>
+                ${cardBadges.length ? `<div class="dos-hero-badges">${cardBadges.map((b) => global.CTI_CLIENT_BADGES.renderBadgePill(b)).join('')}</div>` : ''}
+                <p class="mono form-hint">${escapeHtml(c.telefone_formatado)} · ${c.total_os || 0} OS · ${escapeHtml(formatLastVisit(c.dias_sem_voltar))}</p>
                 <div class="list-card-actions">
                   <button type="button" class="btn btn-sm btn-accent" data-open-dossier="${c.id}">Abrir Prontuário</button>
                 </div>
               </article>
-            `).join('')}
+            `;
+            }).join('')}
           </div>
         `;
+
+        if (pgMount && global.CTI_PAGINATION) {
+          pgMount.innerHTML = global.CTI_PAGINATION.renderHtml({
+            page: res.page || currentPage,
+            pageSize: res.pageSize || prefs.pageSize,
+            total: res.total ?? rows.length
+          });
+        }
 
         for (const el of listMount.querySelectorAll('[data-open-dossier]')) {
           el.addEventListener('click', (ev) => {
@@ -457,6 +379,18 @@
       }
     }
 
+    if (pgMount && global.CTI_PAGINATION) {
+      global.CTI_PAGINATION.bind(pgMount, {
+        onPageChange: (p) => { currentPage = p; loadList(); },
+        onPageSizeChange: (sz) => {
+          prefs.pageSize = sz;
+          savePrefs(prefs);
+          currentPage = 1;
+          loadList();
+        }
+      });
+    }
+
     if (container.dataset.cliBound !== '1') {
       container.dataset.cliBound = '1';
       container.addEventListener('click', (ev) => {
@@ -464,29 +398,78 @@
           openNewClientModal(() => loadList());
           return;
         }
-        if (ev.target.closest('#btn-cli-clear-filter')) {
-          currentSearch = '';
+        if (ev.target.closest('#btn-cli-badges')) {
+          global.CTI_CLIENT_BADGES.openBadgesManagerModal(() => loadList());
+          return;
+        }
+        if (ev.target.closest('#btn-cli-clear-letter')) {
           currentLetter = '';
+          currentPage = 1;
+          const summary = container.querySelector('#cli-az-details > summary');
+          if (summary) summary.textContent = 'A–Z ▾';
+          for (const b of container.querySelectorAll('[data-az]')) b.classList.toggle('is-active', b.getAttribute('data-az') === '');
+          loadList();
+          return;
+        }
+        if (ev.target.closest('#btn-cli-clear-filter')) {
+          currentSearch = ''; currentLetter = ''; currentBadge = ''; currentPage = 1;
           const inp = container.querySelector('#cli-search-input');
           if (inp) inp.value = '';
-          for (const b of container.querySelectorAll('[data-az]')) {
-            b.classList.toggle('is-active', b.getAttribute('data-az') === '');
-          }
+          if (badgeSel) badgeSel.value = '';
+          const summary = container.querySelector('#cli-az-details > summary');
+          if (summary) summary.textContent = 'A–Z ▾';
+          for (const b of container.querySelectorAll('[data-az]')) b.classList.toggle('is-active', b.getAttribute('data-az') === '');
+          loadList();
+          return;
+        }
+        const badgeBtn = ev.target.closest('[data-cli-badge]');
+        if (badgeBtn) {
+          currentBadge = badgeBtn.getAttribute('data-cli-badge');
+          currentPage = 1;
           loadList();
           return;
         }
         const azBtn = ev.target.closest('[data-az]');
         if (azBtn) {
           currentLetter = azBtn.getAttribute('data-az');
-          for (const b of container.querySelectorAll('[data-az]')) {
-            b.classList.toggle('is-active', b.getAttribute('data-az') === currentLetter);
+          currentPage = 1;
+          for (const b of container.querySelectorAll('[data-az]')) b.classList.toggle('is-active', b.getAttribute('data-az') === currentLetter);
+          const det = container.querySelector('#cli-az-details');
+          if (det) {
+            const summary = det.querySelector('summary');
+            if (summary) summary.textContent = currentLetter ? `A–Z: ${currentLetter} ▾` : 'A–Z ▾';
+            det.open = false;
           }
           loadList();
         }
       });
+
+      container.addEventListener('change', (ev) => {
+        if (ev.target && ev.target.id === 'cli-badge-select') {
+          currentBadge = ev.target.value;
+          currentPage = 1;
+          loadList();
+          return;
+        }
+        if (ev.target && ev.target.id === 'cli-sort-select') {
+          prefs.sort = ev.target.value;
+          savePrefs(prefs);
+          currentPage = 1;
+          loadList();
+          return;
+        }
+        if (ev.target && ev.target.hasAttribute('data-cli-col')) {
+          const checked = [...container.querySelectorAll('[data-cli-col]:checked')].map((el) => el.getAttribute('data-cli-col'));
+          prefs.columns = checked.length ? checked : ['telefone'];
+          savePrefs(prefs);
+          loadList();
+        }
+      });
+
       container.addEventListener('input', (ev) => {
         if (ev.target && ev.target.id === 'cli-search-input') {
           currentSearch = ev.target.value.trim();
+          currentPage = 1;
           clearTimeout(searchTimer);
           searchTimer = setTimeout(() => loadList(), 160);
         }

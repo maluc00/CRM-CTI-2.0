@@ -4,6 +4,8 @@
   let benchViewMode = 'kanban';
   let benchScope = 'ativa';
   let benchSearch = '';
+  let benchKpiFilter = '';
+  let pulseKpis = null;
   let focusWorkbench = false;
   let selectedIdx = 0;
   let latestOrders = [];
@@ -16,25 +18,9 @@
   let histPreset = 'all';
   let searchAbort = null;
 
-  const STAGE_LABEL = {
-    FILA: 'Na Fila',
-    BANCADA: 'Em Produção',
-    AGUARDANDO_PECA: 'Em Produção',
-    PRONTO: 'Pronto Retirada',
-    ENTREGUE: 'Entregue',
-    CANCELADA: 'Cancelada'
-  };
-
-  const DOMAIN_LABEL = {
-    OPTICA: 'Óptica',
-    CUTELARIA: 'Cutelaria'
-  };
-
-  const NEXT_STATUS = {
-    FILA: 'BANCADA',
-    BANCADA: 'PRONTO',
-    AGUARDANDO_PECA: 'BANCADA'
-  };
+  const STAGE_LABEL = { FILA: 'Na Fila', BANCADA: 'Em Produção', AGUARDANDO_PECA: 'Em Produção', PRONTO: 'Pronto Retirada', ENTREGUE: 'Entregue', CANCELADA: 'Cancelada' };
+  const DOMAIN_LABEL = { OPTICA: 'Óptica', CUTELARIA: 'Cutelaria' };
+  const NEXT_STATUS = { FILA: 'BANCADA', BANCADA: 'PRONTO', AGUARDANDO_PECA: 'BANCADA' };
 
   function formatMoney(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
@@ -96,7 +82,7 @@
         try {
           const res = await global.CTI_API.post(`/api/os/${osObj.id}/status`, { status: targetStatus, ...extraPayload });
           if (res.stockAlerts && res.stockAlerts.length > 0) {
-            Toast.show(`Alerta BOM: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4600);
+            Toast.show(`Alerta de Estoque: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4600);
           }
           rerender(true);
         } catch (err) {
@@ -150,9 +136,14 @@
     if (benchSearch) qs.set('search', benchSearch);
     const f = global.CTI_STATE.state.domainFilter;
     if (f && f !== 'ALL') qs.set('dominio', f);
-    const res = await global.CTI_API.get(`/api/os?${qs.toString()}`, { signal: searchAbort.signal });
+    const domPulse = f && f !== 'ALL' ? f : 'ALL';
+    const [res, pulseRes] = await Promise.all([
+      global.CTI_API.get(`/api/os?${qs.toString()}`, { signal: searchAbort.signal }),
+      global.CTI_API.get(`/api/dashboard/pulse?dominio=${encodeURIComponent(domPulse)}`).catch(() => null)
+    ]);
     latestOrders = res.orders || [];
     totalOrders = Number(res.total ?? latestOrders.length);
+    if (pulseRes?.operational?.kpis) pulseKpis = pulseRes.operational.kpis;
     if (res.page) histPage = Number(res.page);
     if (selectedIdx >= latestOrders.length) selectedIdx = 0;
   }
@@ -162,6 +153,9 @@
     const { escapeHtml } = global.CTI_UI;
     const isGestao = global.CTI_STATE.state.activeMode === 'GESTAO';
     const effectiveMode = (benchViewMode === 'kanban' && benchScope !== 'ativa') ? 'lista' : benchViewMode;
+    const visibleOrders = (benchScope === 'ativa' && benchKpiFilter && global.CTI_BENCH_KPI)
+      ? global.CTI_BENCH_KPI.filterOrders(latestOrders, benchKpiFilter)
+      : latestOrders;
     const cols = ['FILA', 'BANCADA', 'PRONTO', 'ENTREGUE'];
 
     if (focusWorkbench && global.CTI_SURGICAL_MODE) {
@@ -182,7 +176,7 @@
       return `
         <div class="kanban-grid">
           ${cols.map((col) => {
-            const list = latestOrders.filter((o) => o.status === col);
+            const list = visibleOrders.filter((o) => o.status === col);
             return `
               <div class="card kanban-col" data-col-status="${col}">
                 <div class="kanban-col-head">
@@ -244,7 +238,7 @@
           <table class="data-table">
             <thead><tr><th>Código</th><th>Cliente</th><th class="col-hide-compact">Serviços</th><th class="col-hide-compact">Entrada</th><th>Estágio</th><th>Financeiro</th><th>Ações</th></tr></thead>
             <tbody>
-              ${latestOrders.map((os) => `
+              ${visibleOrders.map((os) => `
                 <tr>
                   <td class="mono"><strong>${escapeHtml(os.codigo_os)}</strong></td>
                   <td>${escapeHtml(os.cliente_nome)}</td>
@@ -259,7 +253,7 @@
           </table>
         </div>
         <div class="list-cards-mobile card-pad">
-          ${latestOrders.map((os) => `
+          ${visibleOrders.map((os) => `
             <article class="card list-card">
               <div class="list-card-top"><strong class="mono">${escapeHtml(os.codigo_os)}</strong><span class="badge badge-accent">${STAGE_LABEL[os.estagio_operacional] || os.status}</span></div>
               <strong>${escapeHtml(os.cliente_nome)}</strong>
@@ -344,9 +338,19 @@
         return;
       }
 
+      const kpiAction = global.CTI_BENCH_KPI?.resolveKpiClick(ev.target, benchKpiFilter, benchScope);
+      if (kpiAction) {
+        benchScope = kpiAction.scope;
+        benchKpiFilter = kpiAction.filter;
+        if (kpiAction.preset) applyHistPreset(kpiAction.preset);
+        rerender(kpiAction.reload);
+        return;
+      }
+
       const scopeBtn = ev.target.closest('[data-scope]');
       if (scopeBtn) {
         benchScope = scopeBtn.getAttribute('data-scope');
+        benchKpiFilter = '';
         histPage = 1;
         rerender(true);
         return;
@@ -510,21 +514,26 @@
 
     const effectiveMode = (benchViewMode === 'kanban' && benchScope !== 'ativa') ? 'lista' : benchViewMode;
     const html = `
-      <div class="module-toolbar">
-        <div class="module-tabs" style="border-bottom:none; padding-bottom:0;">
-          <button type="button" class="module-tab-btn ${benchScope === 'ativa' ? 'active' : ''}" data-scope="ativa">Em Andamento</button>
-          <button type="button" class="module-tab-btn ${benchScope === 'historico' ? 'active' : ''}" data-scope="historico">Histórico</button>
-        </div>
-        <div class="module-actions">
-          <input id="bench-search-input" class="form-control" style="width:220px;" type="search" placeholder="Filtrar OS, cliente ou peça..." value="${escapeHtml(benchSearch)}" />
-          <div class="segmented">
-            <button type="button" class="segmented-btn ${effectiveMode === 'kanban' ? 'is-active' : ''}" data-bench-mode="kanban" ${benchScope !== 'ativa' ? 'disabled title="Kanban disponível em Em Andamento"' : ''}>Kanban</button>
-            <button type="button" class="segmented-btn ${effectiveMode === 'lista' ? 'is-active' : ''}" data-bench-mode="lista">Lista</button>
+      <div class="bench-sticky-head">
+        <div class="bench-toolbar-row">
+          <div class="bench-toolbar-left">
+            <div class="module-tabs bench-inline-tabs">
+              <button type="button" class="module-tab-btn ${benchScope === 'ativa' ? 'active' : ''}" data-scope="ativa">Ativas</button>
+              <button type="button" class="module-tab-btn ${benchScope === 'historico' ? 'active' : ''}" data-scope="historico">Histórico</button>
+            </div>
+            ${global.CTI_BENCH_KPI ? global.CTI_BENCH_KPI.renderHtml({ orders: latestOrders, pulseKpis, scope: benchScope, activeFilter: benchKpiFilter }) : ''}
           </div>
-          <button type="button" class="btn ${focusWorkbench ? 'btn-accent' : ''}" data-toggle-focus-bench>
-            <span class="icon">${icon('eye')}</span><span>${focusWorkbench ? 'Sair Cirúrgico' : 'Modo Cirúrgico'}</span>
-          </button>
-          <button type="button" class="btn btn-accent" id="bench-btn-nova-os"><span class="icon">${icon('plus')}</span><span>Nova OS</span></button>
+          <div class="bench-toolbar-right">
+            <input id="bench-search-input" class="form-control bench-search-compact" type="search" placeholder="Filtrar OS, cliente ou peça... (/)" value="${escapeHtml(benchSearch)}" />
+            <div class="segmented">
+              <button type="button" class="segmented-btn ${effectiveMode === 'kanban' ? 'is-active' : ''}" data-bench-mode="kanban" ${benchScope !== 'ativa' ? 'disabled title="Kanban disponível em Ativas"' : ''}>Kanban</button>
+              <button type="button" class="segmented-btn ${effectiveMode === 'lista' ? 'is-active' : ''}" data-bench-mode="lista">Lista</button>
+            </div>
+            <button type="button" class="btn btn-sm ${focusWorkbench ? 'btn-accent' : ''}" data-toggle-focus-bench title="Alternar Modo Cirúrgico (F)">
+              <span class="icon">${icon('eye')}</span><span class="bench-surgical-label">${focusWorkbench ? 'Sair' : 'Cirúrgico'}</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-accent" id="bench-btn-nova-os" title="Nova Ordem de Serviço (F4)"><span class="icon">${icon('plus')}</span><span>Nova OS</span></button>
+          </div>
         </div>
       </div>
 
@@ -536,27 +545,18 @@
   }
 
   function handleBenchHotkey(key, rerender) {
-    const activeList = (focusWorkbench && global.CTI_SURGICAL_MODE) ? global.CTI_SURGICAL_MODE.getFilteredOrders(latestOrders, benchScope) : latestOrders;
-    if (activeList.length === 0) return false;
-    const k = key.toLowerCase();
-    if (k === 'j' || k === 'k') {
-      const pos = Math.max(0, activeList.findIndex((o) => o.id === latestOrders[selectedIdx]?.id));
-      const pick = activeList[(pos + (k === 'k' ? -1 : 1) + activeList.length) % activeList.length];
-      selectedIdx = Math.max(0, latestOrders.findIndex((o) => o.id === pick.id));
-      rerender(false);
-      return true;
-    }
-    const cur = activeList.find((o) => o.id === latestOrders[selectedIdx]?.id) || activeList[0];
-    if (!cur) return false;
-    if (k === 'p') { global.CTI_PRINTER.printOrderById(cur.id); return true; }
-    if (k === ' ' && focusWorkbench) { global.CTI_MODAL_OS_DETAIL.open(cur.id, { onUpdated: () => rerender(true) }); return true; }
-    if (focusWorkbench && ['1', '2', '3'].includes(k)) {
-      const target = k === '1' ? 'FILA' : (k === '2' ? 'BANCADA' : 'PRONTO');
-      if (cur.status === target || cur.status === 'ENTREGUE' || cur.status === 'CANCELADA') return true;
-      scheduleStatusWithUndo(cur, target, rerender);
-      return true;
-    }
-    return false;
+    if (!global.CTI_BENCH_HOTKEYS) return false;
+    return global.CTI_BENCH_HOTKEYS.handle({
+      key,
+      rerender,
+      getState: () => ({ latestOrders, selectedIdx, focusWorkbench, benchScope, benchViewMode }),
+      setState: (patch) => {
+        if (patch.benchViewMode !== undefined) benchViewMode = patch.benchViewMode;
+        if (patch.focusWorkbench !== undefined) focusWorkbench = patch.focusWorkbench;
+        if (patch.selectedIdx !== undefined) selectedIdx = patch.selectedIdx;
+      },
+      scheduleStatusWithUndo
+    });
   }
 
   function renderBalcaoRoute(route, container, ctx) {

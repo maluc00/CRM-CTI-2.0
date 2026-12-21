@@ -1,0 +1,375 @@
+/* ==========================================================================
+   CTI PRO CRM - CLIENTES, BADGES & PRONTUARIO REESTRUTURADO
+   ========================================================================== */
+
+.cli-badge-info {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  border: 1px solid rgba(29, 78, 216, 0.28);
+}
+
+.cli-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cli-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cli-popover-wrap {
+  position: relative;
+}
+
+.cli-popover-wrap > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.cli-popover-wrap > summary::-webkit-details-marker { display: none; }
+
+.cli-cols-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 210px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: var(--shadow-modal);
+}
+
+.cli-az-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 300px;
+  max-width: 90vw;
+  padding: 10px;
+  box-shadow: var(--shadow-modal);
+}
+
+.cli-chk-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cli-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cli-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Badges Manager */
+.cli-badges-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.cli-badge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cli-badge-card.is-inactive {
+  opacity: 0.62;
+}
+
+.cli-badge-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cli-badge-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.cli-rules-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.cli-rules-box.is-hidden {
+  display: none;
+}
+
+.cli-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cli-rule-row .form-select { flex: 1 1 160px; min-height: 32px; }
+
+/* Prontuario Modal */
+.modal-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dos-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dos-meta-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dos-tabs-bar {
+  align-items: center;
+}
+
+.dos-tab-warranty {
+  margin-left: auto;
+  align-self: center;
+}
+
+.dos-warranty-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  background-color: var(--bg-elevated);
+  white-space: nowrap;
+}
+
+.dos-note-inline {
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dos-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dos-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dos-hero-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dos-hero-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dos-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dos-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dos-stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dos-stat strong { font-size: 16px; }
+
+.dos-alerts-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dos-note-pill {
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--status-warn-soft);
+  color: var(--text-primary);
+  border: 1px solid var(--status-warn-border);
+}
+
+.dos-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dos-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dos-search-bar .form-control { flex: 1 1 240px; }
+
+.dos-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dos-order-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dos-order-desc {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.cli-dossier-badges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cli-dos-badge-row {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cli-dos-badge-row.is-on {
+  border-color: var(--accent-color);
+  background-color: var(--accent-soft);
+}
+
+.cli-dos-badge-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sim-mode-banner {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 38px 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--status-warn);
+  background-color: var(--status-warn-soft);
+  border-bottom: 1px solid var(--status-warn-border);
+  text-align: center;
+}
+
+.sim-mode-banner-close {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--status-warn);
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.sim-mode-banner-close:hover {
+  opacity: 1;
+  background-color: rgba(180, 83, 9, 0.14);
+}
+
+.sim-mode-banner-close .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.bi-pill-btn.is-stress {
+  border-color: var(--status-danger-border);
+  color: var(--status-danger);
+}
+
+@media (max-width: 720px) {
+  .dos-stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cli-az-popover { left: 0; right: auto; }
+  .cli-cols-popover { left: 0; right: auto; }
+}

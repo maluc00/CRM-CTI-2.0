@@ -70,13 +70,16 @@
       backdrop.innerHTML = `
         <div class="modal-window ${sizeClass}" role="dialog" aria-modal="true" aria-labelledby="${titleId}">
           <div class="modal-header">
-            <div>
+            <div style="min-width:0; flex:1 1 auto;">
               <h2 class="modal-title" id="${titleId}">${escapeHtml(opts.title || 'Diálogo')}</h2>
               ${opts.subtitle ? `<p class="modal-subtitle">${escapeHtml(opts.subtitle)}</p>` : ''}
             </div>
-            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-modal-close aria-label="Fechar">
-              <span class="icon">${global.CTI_ICONS.icon('close')}</span>
-            </button>
+            <div class="modal-header-right">
+              ${opts.headerActionsHtml || ''}
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" data-modal-close aria-label="Fechar">
+                <span class="icon">${global.CTI_ICONS.icon('close')}</span>
+              </button>
+            </div>
           </div>
           <div class="modal-body">${opts.bodyHtml || ''}</div>
           ${footerHtml}

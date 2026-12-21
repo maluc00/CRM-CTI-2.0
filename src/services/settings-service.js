@@ -63,6 +63,7 @@ function getFullSettings(db) {
     printer_config: parseJsonSafe(map.printer_config_json, {}),
     ia_local_config: parseJsonSafe(map.ia_local_config_json, { enabled: false }),
     card_fees: parseJsonSafe(map.card_fees_json, {}),
+    company_contact: parseJsonSafe(map.company_contact_json, {}),
     fixed_costs: parseJsonSafe(map.fixed_costs_json, {}),
     monthly_goals: parseJsonSafe(map.monthly_goals_json, {}),
     scoring_rules: parseJsonSafe(map.scoring_rules_json, {}),
@@ -128,6 +129,7 @@ function updateSettings(db, patch = {}, actor = {}) {
     ['printer_config', 'printer_config_json'],
     ['ia_local_config', 'ia_local_config_json'],
     ['card_fees', 'card_fees_json'],
+    ['company_contact', 'company_contact_json'],
     ['fixed_costs', 'fixed_costs_json'],
     ['monthly_goals', 'monthly_goals_json'],
     ['scoring_rules', 'scoring_rules_json']

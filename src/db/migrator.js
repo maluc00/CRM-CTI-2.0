@@ -6,7 +6,7 @@
 
 const { canonicalKey, accentScore } = require('../utils/text-canonical');
 
-const CURRENT_SCHEMA_VERSION = '1.4.0';
+const CURRENT_SCHEMA_VERSION = '1.8.0';
 
 const STANDARD_CATALOG_ITEMS_V14 = [
   ['OPT-SRV-PLAQUETAS-RB', 'SERVICO', 'OPTICA', 'Troca de Par de Plaquetas Ray-Ban', 'Plaquetas Ray-Ban', 50, 4, 'PAR', 90, 20, 92, 'INS-OPT-PLAQUETA'],
@@ -230,6 +230,56 @@ const MIGRATIONS = [
           fechado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
         );
       `);
+    }
+  },
+  {
+    version: '1.6.0',
+    description: 'Galeria de fotos WebP para itens do catalogo (servicos, produtos e insumos)',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS catalogo_fotos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES catalogo_itens(id),
+        caminho_arquivo TEXT NOT NULL,
+        tamanho_bytes INTEGER NOT NULL DEFAULT 0,
+        eh_ativa INTEGER NOT NULL DEFAULT 0 CHECK (eh_ativa IN (0, 1)),
+        criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+      );`,
+      'CREATE INDEX IF NOT EXISTS idx_catalogo_fotos_item ON catalogo_fotos(item_id, ativo, eh_ativa);'
+    ]
+  },
+  {
+    version: '1.7.0',
+    description: 'Badges personalizaveis de clientes com gatilhos automaticos e aplicacao manual',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS cliente_badges (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo TEXT NOT NULL UNIQUE,
+        nome TEXT NOT NULL,
+        cor TEXT NOT NULL DEFAULT 'accent' CHECK (cor IN ('accent', 'ok', 'warn', 'danger', 'info', 'neutral')),
+        descricao TEXT,
+        permitir_manual INTEGER NOT NULL DEFAULT 1 CHECK (permitir_manual IN (0, 1)),
+        auto_ativo INTEGER NOT NULL DEFAULT 0 CHECK (auto_ativo IN (0, 1)),
+        logica_regras TEXT NOT NULL DEFAULT 'ALL' CHECK (logica_regras IN ('ALL', 'ANY')),
+        regras_json TEXT NOT NULL DEFAULT '[]',
+        mostrar_filtro INTEGER NOT NULL DEFAULT 1 CHECK (mostrar_filtro IN (0, 1)),
+        ordem INTEGER NOT NULL DEFAULT 0,
+        ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+        criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );`
+    ]
+  },
+  {
+    version: '1.8.0',
+    description: 'Controle leve de ocultacao diaria reversivel na Fila de Atencao',
+    up: (db) => {
+      const cols = getTableColumnNames(db, 'ordens_servico');
+      if (!cols.has('oculta_fila_data')) {
+        db.exec("ALTER TABLE ordens_servico ADD COLUMN oculta_fila_data TEXT NOT NULL DEFAULT '';");
+      }
+      if (!cols.has('oculta_fila_status')) {
+        db.exec("ALTER TABLE ordens_servico ADD COLUMN oculta_fila_status TEXT NOT NULL DEFAULT '';");
+      }
     }
   }
 ];

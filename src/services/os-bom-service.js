@@ -336,7 +336,7 @@ function refreshClientTotals(db, clientId) {
             COALESCE(SUM(valor_pago), 0) AS ltv,
             MAX(COALESCE(entregue_em, criado_em)) AS ultima
      FROM ordens_servico
-     WHERE cliente_id = ? AND ativo = 1 AND status != 'CANCELADA'`
+     WHERE cliente_id = ? AND ativo = 1 AND status != 'CANCELADA' AND eh_garantia = 0`
   ).get(Number(clientId));
 
   db.prepare(

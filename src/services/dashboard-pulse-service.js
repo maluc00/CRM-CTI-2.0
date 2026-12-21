@@ -4,6 +4,7 @@ const { roundMoney } = require('../utils/money');
 const { isLandlineBr } = require('../utils/phone');
 const { getFullSettings } = require('./settings-service');
 const { getLocalTodayIso, resolveDomainConfig, getBiDashboard } = require('./bi-analytics-service');
+const { canonicalKey } = require('../utils/text-canonical');
 const { computeStockRupture } = require('./bi-forecast-service');
 const { getCashProjection15Days } = require('./payables-service');
 const { RESERVED_PHONES } = require('./whatsapp-rulers-service');
@@ -31,9 +32,13 @@ function classifyAttentionReason(row, jaAvisadoWpp, podeAvisarWpp) {
   return 'EM_ANDAMENTO';
 }
 
-function buildOperationalPulse(db, domCfg, today) {
+function buildOperationalPulse(db, domCfg, today, opts = {}) {
   const osDomains = resolveAllowedOsDomains(domCfg);
   const ph = osDomains.map(() => '?').join(', ');
+  const pageSize = Math.max(1, Math.min(100, Math.round(Number(opts.pageSize || 10)) || 10));
+  const requestedPage = Math.max(1, Math.round(Number(opts.page || 1)) || 1);
+  const showHidden = Boolean(opts.showHidden);
+  const searchKey = canonicalKey(opts.search || '');
 
   const counts = db.prepare(
     `SELECT
@@ -62,7 +67,8 @@ function buildOperationalPulse(db, domCfg, today) {
 
   const queueRows = db.prepare(
     `SELECT o.id, o.codigo_os, o.dominio, o.status, o.prioridade_sla, o.eh_garantia,
-            o.cliente_id, o.marca_modelo, o.valor_total, o.saldo_devedor, o.criado_em,
+            o.cliente_id, o.marca_modelo, o.localizador_fisico, o.valor_total, o.saldo_devedor, o.criado_em,
+            o.oculta_fila_data, o.oculta_fila_status,
             CAST(MAX(0, julianday(?) - julianday(date(o.criado_em))) AS INTEGER) AS dias_em_aberto,
             c.nome AS cliente_nome, c.telefone_e164,
             (SELECT GROUP_CONCAT(oi.descricao, ' + ') FROM os_itens oi WHERE oi.os_id = o.id AND oi.ativo = 1) AS servicos,
@@ -78,14 +84,17 @@ function buildOperationalPulse(db, domCfg, today) {
        CASE WHEN o.eh_garantia = 1 THEN 0 ELSE 1 END,
        CASE WHEN o.status = 'PRONTO' THEN 0 WHEN o.status = 'AGUARDANDO_PECA' THEN 1 ELSE 2 END,
        o.criado_em ASC,
-       o.id ASC
-     LIMIT 12`
+       o.id ASC`
   ).all(today, ...osDomains);
 
-  const attentionQueue = queueRows.map((r) => {
+  const mappedAll = queueRows.map((r) => {
     const jaAvisadoWpp = Boolean(r.ultimo_aviso_em);
     const isLandline = isLandlineBr(r.telefone_e164);
     const podeAvisarWpp = !isLandline && !RESERVED_PHONES.has(r.telefone_e164);
+    const ocultaHoje = Boolean(
+      r.oculta_fila_data && r.oculta_fila_data === today
+      && r.oculta_fila_status && r.oculta_fila_status === r.status
+    );
     return {
       id: Number(r.id),
       codigo_os: r.codigo_os,
@@ -99,14 +108,28 @@ function buildOperationalPulse(db, domCfg, today) {
       is_landline: isLandline,
       pode_avisar_wpp: podeAvisarWpp,
       marca_modelo: r.marca_modelo || 'Sem descrição',
+      localizador_fisico: r.localizador_fisico || '',
       servicos: r.servicos || 'Serviço técnico',
       valor_total: roundMoney(r.valor_total || 0),
       saldo_devedor: roundMoney(r.saldo_devedor || 0),
       dias_em_aberto: Math.max(0, Number(r.dias_em_aberto || 0)),
       ja_avisado_wpp: jaAvisadoWpp,
+      oculta_hoje: ocultaHoje,
       motivo_atencao: classifyAttentionReason(r, jaAvisadoWpp, podeAvisarWpp)
     };
   });
+
+  const hiddenTodayCount = mappedAll.filter((item) => item.oculta_hoje).length;
+  const visibilityFiltered = showHidden ? mappedAll : mappedAll.filter((item) => !item.oculta_hoje);
+  const searched = searchKey
+    ? visibilityFiltered.filter((os) => canonicalKey(`${os.codigo_os} ${os.cliente_nome} ${os.servicos} ${os.marca_modelo} ${os.motivo_atencao} ${os.status}`).includes(searchKey))
+    : visibilityFiltered;
+
+  const totalQueue = searched.length;
+  const totalPages = Math.max(1, Math.ceil(totalQueue / pageSize));
+  const safePage = Math.max(1, Math.min(totalPages, requestedPage));
+  const startIdx = (safePage - 1) * pageSize;
+  const attentionQueue = searched.slice(startIdx, startIdx + pageSize);
 
   const totalEmAberto =
     Number(counts.na_fila || 0) +
@@ -128,8 +151,41 @@ function buildOperationalPulse(db, domCfg, today) {
       orcamentos_abertos: Number(counts.orcamentos_abertos || 0),
       entregas_hoje: Number(counts.entregas_hoje || 0)
     },
+    queue_meta: {
+      page: safePage,
+      pageSize,
+      total: totalQueue,
+      hidden_today_count: hiddenTodayCount,
+      show_hidden: showHidden
+    },
     attention_queue: attentionQueue
   };
+}
+
+function hideQueueOrderToday(db, osId) {
+  const today = getLocalTodayIso(db);
+  const row = db.prepare('SELECT id, codigo_os, status FROM ordens_servico WHERE id = ? AND ativo = 1').get(Number(osId));
+  if (!row) {
+    const err = new Error('Ordem de serviço não encontrada.');
+    err.statusCode = 404;
+    throw err;
+  }
+  db.prepare('UPDATE ordens_servico SET oculta_fila_data = ?, oculta_fila_status = ? WHERE id = ?')
+    .run(today, row.status, row.id);
+  return { ok: true, id: row.id, codigo_os: row.codigo_os, oculta_fila_data: today, oculta_fila_status: row.status };
+}
+
+function unhideQueueOrder(db, osId) {
+  db.prepare("UPDATE ordens_servico SET oculta_fila_data = '', oculta_fila_status = '' WHERE id = ?")
+    .run(Number(osId));
+  return { ok: true, id: Number(osId) };
+}
+
+function unhideAllQueueToday(db) {
+  const today = getLocalTodayIso(db);
+  const info = db.prepare("UPDATE ordens_servico SET oculta_fila_data = '', oculta_fila_status = '' WHERE oculta_fila_data = ?")
+    .run(today);
+  return { ok: true, restored: Number(info.changes || 0) };
 }
 
 function summarizeLedgerRevenue(db, startIso, endIso, revenueDomains) {
@@ -244,11 +300,11 @@ function buildExecutiveCockpit(db, domCfg, today, dominioQuery, prontosSemAvisoW
   };
 }
 
-function getDashboardPulse(db, { dominio = 'ALL', includeExecutive = false } = {}) {
+function getDashboardPulse(db, { dominio = 'ALL', includeExecutive = false, page = 1, pageSize = 10, showHidden = false, search = '' } = {}) {
   const settings = getFullSettings(db);
   const today = getLocalTodayIso(db);
   const domCfg = resolveDomainConfig(settings.operation_mode, dominio);
-  const operational = buildOperationalPulse(db, domCfg, today);
+  const operational = buildOperationalPulse(db, domCfg, today, { page, pageSize, showHidden, search });
   const executive = includeExecutive
     ? buildExecutiveCockpit(db, domCfg, today, dominio, operational.kpis.prontos_sem_aviso_wpp)
     : null;
@@ -262,5 +318,8 @@ function getDashboardPulse(db, { dominio = 'ALL', includeExecutive = false } = {
 }
 
 module.exports = {
-  getDashboardPulse
+  getDashboardPulse,
+  hideQueueOrderToday,
+  unhideQueueOrder,
+  unhideAllQueueToday
 };

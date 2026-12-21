@@ -2,6 +2,10 @@ node_modules/
 data/cti_oficina.db
 data/cti_oficina.db-wal
 data/cti_oficina.db-shm
+data/cti_demo.db
+data/cti_demo.db-wal
+data/cti_demo.db-shm
+data/.sim-mode.json
 data/backups/
 data/media/
 releases/

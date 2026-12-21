@@ -24,7 +24,14 @@
   };
 
   let queueFilter = '';
+  let queuePage = 1;
+  let queuePageSize = 10;
+  let showHiddenToday = false;
+  let queueCollapsed = false;
+  let expandedIds = new Set();
+  let selectedQueueIdx = 0;
   let lastDashboardData = null;
+  let searchTimer = null;
 
   function formatMoney(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
@@ -108,7 +115,7 @@
           </div>
           <div class="list-card-top">
             <span class="form-hint">Lucro Real Mês: <strong class="mono">${formatMoney(term.lucro_liquido_real)} (${formatPct(term.margem_liquida_pct)})</strong></span>
-            <button type="button" class="btn btn-sm" data-dash-nav="bi" data-dash-tab="dre">Abrir Super BI</button>
+            <button type="button" class="btn btn-sm" data-dash-nav="bi" data-dash-tab="metas">Abrir Planejamento BI</button>
           </div>
         </article>
 
@@ -142,7 +149,7 @@
             <span class="badge ${rup.criticos > 0 ? 'badge-danger' : (rup.atencao > 0 ? 'badge-warn' : 'badge-ok')}">${rup.criticos || 0} crítico(s)</span>
           </div>
           <p class="form-hint">${rup.atencao || 0} item(ns) em atenção. ${(rup.top_itens || []).length ? `Prioridade: ${escapeHtml(rup.top_itens.join(', '))}.` : 'Estoque equilibrado.'}</p>
-          <button type="button" class="btn btn-sm" data-dash-nav="catalogo" data-dash-tab="estoque">Abrir Estoque / BOM</button>
+          <button type="button" class="btn btn-sm" data-dash-nav="catalogo" data-dash-tab="estoque">Abrir Estoque</button>
         </article>
 
         <article class="card card-pad auth-form dash-alert-card">
@@ -167,58 +174,16 @@
   }
 
   function buildQueueHtml(queue) {
-    const { escapeHtml } = global.CTI_UI;
-    const q = canonicalText(queueFilter);
-    const filtered = q
-      ? queue.filter((os) => {
-          const rm = REASON_META[os.motivo_atencao] || REASON_META.EM_ANDAMENTO;
-          const stLabel = STATUS_LABELS[os.status] || os.status;
-          return canonicalText(`${os.codigo_os} ${os.cliente_nome} ${os.servicos} ${os.marca_modelo} ${rm.label} ${stLabel}`).includes(q);
-        })
-      : queue;
-
-    if (filtered.length === 0) {
-      return `
-        <div class="empty-state">
-          <span>${q ? 'Nenhuma OS na fila corresponde ao filtro digitado.' : 'Nenhuma OS pendente na fila de atenção neste momento.'}</span>
-          ${q ? '<button type="button" class="btn btn-sm" id="dash-clear-filter">Limpar Filtro</button>' : ''}
-        </div>
-      `;
+    if (global.CTI_QUEUE_ACCORDION) {
+      const selectedId = queue[selectedQueueIdx]?.id || null;
+      return global.CTI_QUEUE_ACCORDION.renderQueueRowsHtml(queue, {
+        expandedIds,
+        selectedId,
+        hasFilter: Boolean(queueFilter.trim()),
+        formatMoney
+      });
     }
-
-    return `
-      <div class="list-cards" style="display:flex; flex-direction:column; gap:8px;">
-        ${filtered.map((os) => {
-          const rm = REASON_META[os.motivo_atencao] || REASON_META.EM_ANDAMENTO;
-          const showStatusBadge = os.motivo_atencao === 'URGENTE' || os.motivo_atencao === 'GARANTIA' || os.motivo_atencao === 'EM_ANDAMENTO';
-          const statusLabel = STATUS_LABELS[os.status] || os.status;
-          const hasBalance = Number(os.saldo_devedor) > 0.009;
-          return `
-            <div class="dash-attention-item" data-open-os="${os.id}">
-              <div class="dash-attention-main">
-                <div class="module-actions" style="gap:8px;">
-                  <strong class="mono">${escapeHtml(os.codigo_os)}</strong>
-                  <span class="badge ${rm.badge}">${rm.label}</span>
-                  ${showStatusBadge ? `<span class="badge">${escapeHtml(statusLabel)}</span>` : ''}
-                </div>
-                <div><strong>${escapeHtml(os.cliente_nome)}</strong> — ${escapeHtml(os.servicos)}</div>
-                <span class="form-hint">${escapeHtml(os.marca_modelo)} | ${formatOpenAge(os.dias_em_aberto)}</span>
-              </div>
-              <div class="dash-attention-actions">
-                <strong class="mono ${hasBalance ? 'dash-balance-due' : ''}">${hasBalance ? `Falta ${formatMoney(os.saldo_devedor)}` : formatMoney(os.valor_total)}</strong>
-                <button type="button" class="btn btn-sm" data-dash-print="${os.id}">Imprimir</button>
-                ${os.status === 'PRONTO' && !os.ja_avisado_wpp ? (os.pode_avisar_wpp !== false
-                  ? `<button type="button" class="btn btn-sm" data-dash-wpp="${os.id}">Avisar</button>`
-                  : '<span class="badge" title="Telefone fixo ou cadastro sem WhatsApp">Sem WPP</span>') : ''}
-                ${os.status === 'PRONTO' ? `
-                  <button type="button" class="btn btn-sm btn-accent" data-dash-deliver="${os.id}">${hasBalance ? 'Quitar e Entregar' : 'Entregar'}</button>
-                ` : ''}
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
+    return '';
   }
 
   function renderHtml(data) {
@@ -230,9 +195,12 @@
     const op = data.operational || {};
     const k = op.kpis || {};
     const queue = op.attention_queue || [];
+    const qMeta = op.queue_meta || { page: queuePage, pageSize: queuePageSize, total: queue.length, hidden_today_count: 0, show_hidden: showHiddenToday };
     const emExecucao = Number(k.em_bancada || 0) + Number(k.aguardando_peca || 0);
-    const totalEmAberto = Number(k.total_em_aberto ?? queue.length);
-    const showSeeAll = totalEmAberto > queue.length;
+    const hiddenCount = Number(qMeta.hidden_today_count || 0);
+    const paginationHtml = (!queueCollapsed && global.CTI_PAGINATION && Number(qMeta.total || 0) > 0)
+      ? `<div style="margin-top:8px;">${global.CTI_PAGINATION.renderHtml({ page: qMeta.page, pageSize: qMeta.pageSize, total: qMeta.total })}</div>`
+      : '';
 
     return `
       <section class="dash-kpi-grid">
@@ -260,19 +228,22 @@
 
       <section class="card card-pad auth-form">
         <div class="dash-queue-header">
-          <div>
-            <strong>Fila de Atenção & Retirada</strong>
-            <p class="form-hint">Prioridade para urgências, garantias e serviços prontos para entrega.</p>
+          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+            <button type="button" class="btn btn-sm btn-ghost" id="dash-toggle-queue-panel" title="${queueCollapsed ? 'Expandir Fila de Atenção' : 'Recolher Fila de Atenção'}" aria-expanded="${queueCollapsed ? 'false' : 'true'}">${queueCollapsed ? '▸' : '▾'}</button>
+            <div>
+              <strong>Fila de Atenção & Retirada</strong>
+              <p class="form-hint">Clique em uma ordem para expandir detalhes e ações.</p>
+            </div>
           </div>
-          <div class="dash-queue-tools">
-            <input id="dash-queue-filter" class="form-control dash-queue-filter" type="search" placeholder="Filtrar fila rápida..." value="${escapeHtml(queueFilter)}" />
-            ${showSeeAll
-              ? `<span class="badge mono">Top ${queue.length} de ${totalEmAberto}</span><button type="button" class="btn btn-sm" data-dash-nav="bancada" data-dash-tab="ativa">Ver todas</button>`
-              : `<span class="badge mono">${queue.length} em aberto</span>`}
+          <div class="dash-queue-tools" style="flex-wrap:wrap;">
+            ${!queueCollapsed ? `<input id="dash-queue-filter" class="form-control dash-queue-filter" type="search" placeholder="Filtrar fila... (/)" value="${escapeHtml(queueFilter)}" />` : ''}
+            ${hiddenCount > 0 ? `<button type="button" class="btn btn-sm ${showHiddenToday ? 'btn-accent' : ''}" id="dash-toggle-hidden" title="Mostrar ou ocultar ordens dispensadas hoje">${showHiddenToday ? `Ocultando: Não (${hiddenCount})` : `Ocultas hoje (${hiddenCount})`}</button>` : ''}
+            ${showHiddenToday && hiddenCount > 0 ? `<button type="button" class="btn btn-sm" id="dash-unhide-all">Restaurar todas</button>` : ''}
+            <span class="badge mono">${qMeta.total} na fila</span>
             <button type="button" class="btn btn-accent btn-sm" id="dash-btn-nova-os"><span class="icon">${icon('plus')}</span><span>Nova OS</span><span class="kbd">F4</span></button>
           </div>
         </div>
-        <div id="dash-queue-mount">${buildQueueHtml(queue)}</div>
+        ${queueCollapsed ? '' : `<div id="dash-queue-mount">${buildQueueHtml(queue)}</div>${paginationHtml}`}
       </section>
 
       ${isGestao ? renderExecutiveSection(data.executive, isMobile) : ''}
@@ -283,12 +254,20 @@
     if (rootEl.dataset.dashBound === '1') return;
     rootEl.dataset.dashBound = '1';
 
+    if (global.CTI_PAGINATION) {
+      global.CTI_PAGINATION.bind(rootEl, {
+        onPageChange: (p) => { queuePage = p; selectedQueueIdx = 0; getContext().reloadSilent(); },
+        onPageSizeChange: (sz) => { queuePageSize = sz; queuePage = 1; selectedQueueIdx = 0; getContext().reloadSilent(); }
+      });
+    }
+
     rootEl.addEventListener('input', (ev) => {
       if (ev.target && ev.target.id === 'dash-queue-filter') {
         queueFilter = ev.target.value;
-        const mount = rootEl.querySelector('#dash-queue-mount');
-        const queue = lastDashboardData?.operational?.attention_queue || [];
-        if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+        queuePage = 1;
+        selectedQueueIdx = 0;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => getContext().reloadSilent(), 180);
       }
     });
 
@@ -297,12 +276,94 @@
       const { Toast } = global.CTI_UI;
       const queue = lastDashboardData?.operational?.attention_queue || [];
 
+      if (ev.target.closest('#dash-toggle-queue-panel')) {
+        queueCollapsed = !queueCollapsed;
+        const mountParent = rootEl;
+        if (lastDashboardData && global.CTI_DOM) global.CTI_DOM.morphHtml(mountParent, renderHtml(lastDashboardData, ctx));
+        return;
+      }
+
+      if (ev.target.closest('#dash-toggle-hidden')) {
+        showHiddenToday = !showHiddenToday;
+        queuePage = 1;
+        selectedQueueIdx = 0;
+        reloadSilent();
+        return;
+      }
+
+      if (ev.target.closest('#dash-unhide-all')) {
+        try {
+          await global.CTI_API.post('/api/dashboard/queue/unhide-all', {});
+          showHiddenToday = false;
+          queuePage = 1;
+          Toast.show('Ordens ocultadas hoje foram restauradas na fila.', 'ok');
+          reloadSilent();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+        }
+        return;
+      }
+
       if (ev.target.closest('#dash-clear-filter')) {
         queueFilter = '';
+        queuePage = 1;
         const inp = rootEl.querySelector('#dash-queue-filter');
         if (inp) inp.value = '';
+        reloadSilent();
+        return;
+      }
+
+      const hideBtn = ev.target.closest('[data-dash-hide]');
+      if (hideBtn) {
+        ev.stopPropagation();
+        const osId = Number(hideBtn.getAttribute('data-dash-hide'));
+        hideBtn.disabled = true;
+        try {
+          await global.CTI_API.post(`/api/dashboard/queue/${osId}/hide-today`, {});
+          expandedIds.delete(osId);
+          Toast.show('Ocultada da fila hoje (reaparece amanhã ou ao mudar de status).', 'info', 3400);
+          reloadSilent();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+          hideBtn.disabled = false;
+        }
+        return;
+      }
+
+      const unhideBtn = ev.target.closest('[data-dash-unhide]');
+      if (unhideBtn) {
+        ev.stopPropagation();
+        const osId = Number(unhideBtn.getAttribute('data-dash-unhide'));
+        unhideBtn.disabled = true;
+        try {
+          await global.CTI_API.post(`/api/dashboard/queue/${osId}/unhide`, {});
+          Toast.show('Ordem restaurada na fila.', 'ok', 2400);
+          reloadSilent();
+        } catch (err) {
+          Toast.show(err.message, 'danger');
+          unhideBtn.disabled = false;
+        }
+        return;
+      }
+
+      const toggleRowBtn = ev.target.closest('[data-dash-toggle-row]');
+      if (toggleRowBtn) {
+        const osId = Number(toggleRowBtn.getAttribute('data-dash-toggle-row'));
+        const idx = queue.findIndex((x) => x.id === osId);
+        if (idx >= 0) selectedQueueIdx = idx;
+        if (expandedIds.has(osId)) expandedIds.delete(osId);
+        else expandedIds.add(osId);
         const mount = rootEl.querySelector('#dash-queue-mount');
         if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+        return;
+      }
+
+      const wppImgBtn = ev.target.closest('[data-dash-wpp-img]');
+      if (wppImgBtn) {
+        ev.stopPropagation();
+        const osId = Number(wppImgBtn.getAttribute('data-dash-wpp-img'));
+        const osObj = queue.find((x) => x.id === osId);
+        global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(osId, { order: osObj || null });
         return;
       }
 
@@ -396,8 +457,18 @@
     }
 
     try {
-      const data = await global.CTI_API.get(`/api/dashboard/pulse?dominio=${encodeURIComponent(dom)}`);
+      const qs = new URLSearchParams({
+        dominio: dom,
+        page: String(queuePage),
+        pageSize: String(queuePageSize),
+        showHidden: showHiddenToday ? '1' : '0'
+      });
+      if (queueFilter.trim()) qs.set('search', queueFilter.trim());
+      const data = await global.CTI_API.get(`/api/dashboard/pulse?${qs.toString()}`);
       lastDashboardData = data;
+      const qLen = (data?.operational?.attention_queue || []).length;
+      if (data?.operational?.queue_meta?.page) queuePage = Number(data.operational.queue_meta.page);
+      if (selectedQueueIdx >= qLen) selectedQueueIdx = Math.max(0, qLen - 1);
 
       let dashRoot = container.querySelector('#dash-root');
       if (!dashRoot) {
@@ -423,8 +494,69 @@
     }
   }
 
+  function handleDashboardHotkey(key, ev) {
+    const queue = lastDashboardData?.operational?.attention_queue || [];
+    const k = key.toLowerCase();
+    const dashRoot = document.getElementById('dash-root');
+    if (!dashRoot || queueCollapsed) return false;
+    const meta = lastDashboardData?.operational?.queue_meta || {};
+    const totalPages = Math.max(1, Math.ceil(Number(meta.total || 0) / Math.max(1, Number(meta.pageSize || 10))));
+    if (k === '[' && queuePage > 1) { queuePage -= 1; selectedQueueIdx = 0; dashRoot._dashCtx?.reloadSilent?.(); return true; }
+    if (k === ']' && queuePage < totalPages) { queuePage += 1; selectedQueueIdx = 0; dashRoot._dashCtx?.reloadSilent?.(); return true; }
+    if (queue.length === 0) return false;
+    const cur = queue[selectedQueueIdx] || queue[0];
+    if (k === 'j' || k === 'arrowdown') {
+      selectedQueueIdx = (selectedQueueIdx + 1) % queue.length;
+      const mount = dashRoot.querySelector('#dash-queue-mount');
+      if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+      mount?.querySelector('.dash-acc-row.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+      return true;
+    }
+    if (k === 'k' || k === 'arrowup') {
+      selectedQueueIdx = (selectedQueueIdx - 1 + queue.length) % queue.length;
+      const mount = dashRoot.querySelector('#dash-queue-mount');
+      if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+      mount?.querySelector('.dash-acc-row.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+      return true;
+    }
+    if ((k === ' ' || k === 'enter') && !ev.shiftKey) {
+      if (expandedIds.has(cur.id)) expandedIds.delete(cur.id);
+      else expandedIds.add(cur.id);
+      const mount = dashRoot.querySelector('#dash-queue-mount');
+      if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+      return true;
+    }
+    if (k === 'enter' && ev.shiftKey) {
+      global.CTI_MODAL_OS_DETAIL.open(cur.id, { onUpdated: () => dashRoot._dashCtx?.reloadSilent?.() });
+      return true;
+    }
+    if (k === 'p') { global.CTI_PRINTER.printOrderById(cur.id); return true; }
+    if (k === 'w') { global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(cur.id, { order: cur }); return true; }
+    if (k === 'h' && !cur.oculta_hoje) {
+      global.CTI_API.post(`/api/dashboard/queue/${cur.id}/hide-today`, {}).then(() => {
+        expandedIds.delete(cur.id);
+        global.CTI_UI.Toast.show('Ocultada da fila hoje.', 'info', 2800);
+        dashRoot._dashCtx?.reloadSilent?.();
+      }).catch((err) => global.CTI_UI.Toast.show(err.message, 'danger'));
+      return true;
+    }
+    if (k === 'e' && cur.status === 'PRONTO') {
+      if (Number(cur.saldo_devedor) > 0.009) {
+        global.CTI_MODAL_OS_DETAIL.openSettlementModal(cur, () => dashRoot._dashCtx?.reloadSilent?.());
+      } else {
+        global.CTI_API.post(`/api/os/${cur.id}/status`, { status: 'ENTREGUE' }).then(() => {
+          global.CTI_UI.Toast.show(`${cur.codigo_os} entregue.`, 'ok');
+          dashRoot._dashCtx?.reloadSilent?.();
+        }).catch((err) => global.CTI_UI.Toast.show(err.message, 'danger'));
+      }
+      return true;
+    }
+    return false;
+  }
+
   global.CTI_VIEW_DASHBOARD = {
     renderDashboardView,
+    handleDashboardHotkey,
     getLatestQueueOrderId: () => lastDashboardData?.operational?.ultima_os_id || lastDashboardData?.operational?.attention_queue?.[0]?.id || null
   };
 })(window);

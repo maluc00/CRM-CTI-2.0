@@ -1,10 +1,12 @@
 (function attachBiView(global) {
   'use strict';
 
-  let activeTab = 'dre';
-  let filterMode = 'YEAR';
+  let activeTab = 'metas';
+  let filterMode = 'MONTH';
   let filterYear = new Date().getFullYear();
   let filterMonth = new Date().getMonth() + 1;
+  let filterQuarter = Math.ceil((new Date().getMonth() + 1) / 3);
+  let filterSemester = new Date().getMonth() + 1 <= 6 ? 1 : 2;
   let customStart = '';
   let customEnd = '';
 
@@ -25,27 +27,10 @@
     return global.CTI_FMT ? global.CTI_FMT.formatMoneyInput(v) : Number(v || 0).toFixed(2).replace('.', ',');
   }
 
-  function formatDateBr(v) {
-    return global.CTI_FMT ? global.CTI_FMT.formatDateBr(v) : String(v || '-');
-  }
-
-  function fmtPct(v, decimals = 1) {
-    return `${Number(v || 0).toFixed(decimals).replace('.', ',')}%`;
-  }
-
-  function buildQueryStr() {
-    const qs = new URLSearchParams({ mode: filterMode, year: String(filterYear), month: String(filterMonth) });
-    if (filterMode === 'CUSTOM' && customStart && customEnd) {
-      qs.set('start', customStart);
-      qs.set('end', customEnd);
-    }
-    const dom = global.CTI_STATE?.state?.domainFilter;
-    if (dom && dom !== 'ALL') qs.set('dominio', dom);
-    return qs.toString();
-  }
-
   function buildQueryObj() {
     const obj = { mode: filterMode, year: filterYear, month: filterMonth };
+    if (filterMode === 'QUARTER') obj.quarter = filterQuarter;
+    if (filterMode === 'SEMESTER') obj.semester = filterSemester;
     if (filterMode === 'CUSTOM' && customStart && customEnd) {
       obj.start = customStart;
       obj.end = customEnd;
@@ -55,11 +40,19 @@
     return obj;
   }
 
+  function buildQueryStr() {
+    const obj = buildQueryObj();
+    const qs = new URLSearchParams();
+    Object.entries(obj).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    });
+    return qs.toString();
+  }
+
   function openImportModal(workspaceHasCti2025, onDone) {
     const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     let fileBase64 = '';
     let fileName = '';
-    let lastPreview = null;
 
     ModalManager.open({
       size: 'md',
@@ -75,7 +68,6 @@
             <input id="imp-file-input" class="form-control" type="file" accept=".xlsx,.csv" />
             <span id="imp-file-label" class="form-hint mono">${workspaceHasCti2025 ? 'Pronto: CTI2025.xlsx detectado ou escolha outro arquivo.' : 'Nenhum arquivo selecionado.'}</span>
           </div>
-
           <div class="grid-2">
             <div class="form-group">
               <label class="form-label" for="imp-start">Filtrar Data Início (opcional)</label>
@@ -87,7 +79,6 @@
             </div>
           </div>
           <p class="form-hint">Deixe as datas vazias para importar <strong>todos os períodos</strong> encontrados na planilha para o usuário "histórico".</p>
-
           <div id="imp-result-box"></div>
         </div>
       `,
@@ -142,7 +133,6 @@
           let closed = false;
           try {
             const res = await global.CTI_API.post('/api/bi/import', body);
-            lastPreview = res;
             const years = Object.values(res.ano_summary || {});
             resBox.innerHTML = `
               <div class="card card-pad auth-form" style="gap:6px;">
@@ -208,10 +198,7 @@
           saveBtn.disabled = true;
           saveBtn.textContent = 'Salvando...';
           try {
-            await global.CTI_API.put('/api/bi/goals', {
-              faturamento_meta: faturamento,
-              horas_jornada_dia: horas
-            });
+            await global.CTI_API.put('/api/bi/goals', { faturamento_meta: faturamento, horas_jornada_dia: horas });
             ctrl.markClean();
             ctrl.close();
             Toast.show('Metas salvas.', 'ok');
@@ -226,7 +213,7 @@
     });
   }
 
-  function openLocalAiModal(queryStr) {
+  function openLocalAiModal() {
     const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     ModalManager.open({
       size: 'md',
@@ -257,12 +244,8 @@
               custom_question: win.querySelector('#ai-q').value.trim(),
               query: buildQueryObj()
             });
-            if (!res.ok) {
-              out.innerHTML = `<p class="form-error">${escapeHtml(res.error || 'IA local indisponível.')}</p>`;
-            } else {
-              out.className = 'ai-reply-box';
-              out.textContent = res.reply;
-            }
+            if (!res.ok) out.innerHTML = `<p class="form-error">${escapeHtml(res.error || 'IA local indisponível.')}</p>`;
+            else { out.className = 'ai-reply-box'; out.textContent = res.reply; }
           } catch (err) {
             out.innerHTML = `<p class="form-error">${escapeHtml(err.message)}</p>`;
             Toast.show(err.message, 'danger');
@@ -278,131 +261,148 @@
   async function renderBiView(container) {
     const { escapeHtml, Toast } = global.CTI_UI;
     const { state } = global.CTI_STATE;
+
     if (state.navTabTarget?.route === 'bi' && state.navTabTarget.tab) {
-      if (state.navTabTarget.tab === 'historico') {
+      const target = state.navTabTarget.tab;
+      if (target === 'historico') {
         activeTab = 'ops';
         global.CTI_BI_WIDGETS?.setOpsLeftTab?.('historico');
+      } else if (target === 'dre') {
+        activeTab = 'metas';
+      } else if (target === 'battle') {
+        activeTab = 'compare';
       } else {
-        activeTab = state.navTabTarget.tab;
+        activeTab = target;
       }
       global.CTI_STATE.setState({ navTabTarget: null });
     }
-    container.innerHTML = global.CTI_UI.renderViewSkeleton('Calculando Super BI & DRE...');
+
+    container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando BI & Planejamento...');
 
     try {
       const qs = buildQueryStr();
       const filterObj = buildQueryObj();
-      const [dash, forecast, opsQuality, legacy, aiCfg] = await Promise.all([
-        global.CTI_API.get(`/api/bi/dashboard?${qs}`),
-        global.CTI_API.get(`/api/bi/forecast?${qs}`),
-        global.CTI_API.get(`/api/bi/ops-quality?${qs}`),
-        global.CTI_API.get('/api/bi/legacy'),
-        global.CTI_API.get('/api/ai-local/config')
+      const needsDash = activeTab === 'metas' || activeTab === 'abc' || activeTab === 'compare';
+      const needsAnnual = activeTab === 'annual';
+      const needsForecast = activeTab === 'forecast';
+      const needsOps = activeTab === 'forecast' || activeTab === 'ops';
+      const needsLegacy = activeTab === 'ops';
+
+      const [dash, annualSummary, forecast, opsQuality, legacy, aiCfg] = await Promise.all([
+        needsDash ? global.CTI_API.get(`/api/bi/dashboard?${qs}`) : Promise.resolve(null),
+        needsAnnual ? global.CTI_API.get(`/api/bi/annual-summary?year=${encodeURIComponent(filterYear)}&dominio=${encodeURIComponent((global.CTI_STATE?.state?.domainFilter && global.CTI_STATE.state.domainFilter !== 'ALL') ? global.CTI_STATE.state.domainFilter : 'ALL')}`) : Promise.resolve(null),
+        needsForecast ? global.CTI_API.get(`/api/bi/forecast?${qs}`) : Promise.resolve(null),
+        needsOps ? global.CTI_API.get(`/api/bi/ops-quality?${qs}`) : Promise.resolve(null),
+        needsLegacy ? global.CTI_API.get('/api/bi/legacy') : Promise.resolve(null),
+        global.CTI_API.get('/api/ai-local/config').catch(() => ({ config: { enabled: false } }))
       ]);
 
-      const k = dash.kpis;
-      const g = dash.goals_breakeven;
-      const anos = dash.anos_disponiveis || [filterYear];
-      const aiEnabled = Boolean(aiCfg.config && aiCfg.config.enabled);
-      const dreWidget = activeTab === 'dre' ? global.CTI_BI_WIDGETS.renderDreAndProfitGoal(dash, filterObj) : null;
-      const dispWidget = activeTab === 'abc' ? global.CTI_BI_WIDGETS.renderDispersionAndWhatIf(dash, filterObj) : null;
-      const battleWidget = activeTab === 'battle'
-        ? global.CTI_BI_WIDGETS.renderBattleForecastChurnTab({
+      const anos = dash?.anos_disponiveis || annualSummary?.anos_disponiveis || [filterYear - 1, filterYear];
+      const aiEnabled = Boolean(aiCfg?.config?.enabled);
+      const showPeriodControls = activeTab !== 'compare' && activeTab !== 'annual';
+
+      let tabWidget = null;
+      let tabHtml = '';
+      if (activeTab === 'metas' && dash) {
+        tabWidget = global.CTI_BI_WIDGETS.renderGoalsAndRhythmTab(dash, filterObj);
+        tabHtml = tabWidget.html;
+      } else if (activeTab === 'abc' && dash) {
+        tabWidget = global.CTI_BI_WIDGETS.renderDispersionAndWhatIf(dash, filterObj);
+        tabHtml = tabWidget.html;
+      } else if (activeTab === 'compare') {
+        tabWidget = global.CTI_BI_COMPARE.renderCompareTab({ anosDisponiveis: anos, currentFilters: filterObj });
+        tabHtml = tabWidget.html;
+      } else if (activeTab === 'forecast') {
+        tabWidget = global.CTI_BI_WIDGETS.renderForecastAndRadarTab({
           forecastData: forecast,
           opsData: opsQuality,
-          anosDisponiveis: anos,
-          currentFilters: filterObj,
           onNavigateWhatsapp: () => { global.location.hash = '#whatsapp'; }
-        })
-        : null;
+        });
+        tabHtml = tabWidget.html;
+      } else if (activeTab === 'annual' && annualSummary) {
+        tabHtml = global.CTI_BI_ANNUAL ? global.CTI_BI_ANNUAL.renderHtml(annualSummary) : '';
+      } else if (activeTab === 'ops') {
+        tabHtml = global.CTI_BI_WIDGETS.renderOpsQualityTab(opsQuality, legacy, DOMAIN_LABELS);
+      }
+
+      const tabs = [
+        ['metas', 'Ritmo & Metas'],
+        ['annual', 'Resumo Anual'],
+        ['abc', 'Preços & Simulador'],
+        ['compare', 'Comparar'],
+        ['forecast', 'Futuro & Radar'],
+        ['ops', 'Oficina & Dados']
+      ];
 
       container.innerHTML = `
         <div class="bi-shell">
           <section class="card bi-header-bar">
             <div class="module-tabs" style="border-bottom:none; padding-bottom:0;">
-              <button type="button" class="module-tab-btn ${activeTab === 'dre' ? 'active' : ''}" data-bi-tab="dre">Visão & DRE</button>
-              <button type="button" class="module-tab-btn ${activeTab === 'abc' ? 'active' : ''}" data-bi-tab="abc">Preços & Cenários</button>
-              <button type="button" class="module-tab-btn ${activeTab === 'battle' ? 'active' : ''}" data-bi-tab="battle">Comparar & Previsão</button>
-              <button type="button" class="module-tab-btn ${activeTab === 'ops' ? 'active' : ''}" data-bi-tab="ops">Oficina & Dados</button>
+              ${tabs.map(([id, lbl]) => `
+                <button type="button" class="module-tab-btn ${activeTab === id ? 'active' : ''}" data-bi-tab="${id}">${lbl}</button>
+              `).join('')}
             </div>
             <div class="module-actions" style="gap:6px; flex-wrap:wrap;">
-              <select id="bi-mode" class="form-select" style="width:130px; min-height:32px; padding:4px 8px;">
-                ${[['MONTH', 'Mensal'], ['QUARTER', 'Trimestre'], ['SEMESTER', 'Semestre'], ['YEAR', 'Anual'], ['ALL', 'Todo Histórico'], ['CUSTOM', 'Personalizado']].map(([m, l]) => `<option value="${m}" ${filterMode === m ? 'selected' : ''}>${l}</option>`).join('')}
-              </select>
-              ${filterMode !== 'ALL' && filterMode !== 'CUSTOM' ? `<select id="bi-year" class="form-select mono" style="width:82px; min-height:32px; padding:4px 8px;">${anos.map((y) => `<option value="${y}" ${Number(filterYear) === Number(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}
-              ${filterMode === 'MONTH' ? `<select id="bi-month" class="form-select mono" style="width:78px; min-height:32px; padding:4px 8px;">${MONTHS_PT.map((lbl, idx) => `<option value="${idx + 1}" ${Number(filterMonth) === idx + 1 ? 'selected' : ''}>${lbl}</option>`).join('')}</select>` : ''}
-              ${filterMode === 'CUSTOM' ? `<input id="bi-c-start" class="form-control mono" style="width:128px; min-height:32px;" type="date" value="${customStart || dash.periodo.start}" /><input id="bi-c-end" class="form-control mono" style="width:128px; min-height:32px;" type="date" value="${customEnd || dash.periodo.end}" /><button type="button" class="btn btn-sm btn-accent" id="bi-c-apply">OK</button>` : ''}
+              ${activeTab === 'annual' ? `<select id="bi-year" class="form-select mono" style="width:86px; min-height:32px; padding:4px 8px;">${anos.map((y) => `<option value="${y}" ${Number(filterYear) === Number(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}
+              ${showPeriodControls ? `
+                <select id="bi-mode" class="form-select" style="width:132px; min-height:32px; padding:4px 8px;">
+                  ${[['MONTH', 'Mensal'], ['QUARTER', 'Trimestral'], ['SEMESTER', 'Semestral'], ['YEAR', 'Anual'], ['ALL', 'Todo Histórico'], ['CUSTOM', 'Personalizado']].map(([m, l]) => `<option value="${m}" ${filterMode === m ? 'selected' : ''}>${l}</option>`).join('')}
+                </select>
+                ${filterMode !== 'ALL' && filterMode !== 'CUSTOM' ? `<select id="bi-year" class="form-select mono" style="width:80px; min-height:32px; padding:4px 8px;">${anos.map((y) => `<option value="${y}" ${Number(filterYear) === Number(y) ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}
+                ${filterMode === 'MONTH' ? `<select id="bi-month" class="form-select mono" style="width:76px; min-height:32px; padding:4px 8px;">${MONTHS_PT.map((lbl, idx) => `<option value="${idx + 1}" ${Number(filterMonth) === idx + 1 ? 'selected' : ''}>${lbl}</option>`).join('')}</select>` : ''}
+                ${filterMode === 'QUARTER' ? `<select id="bi-quarter" class="form-select mono" style="width:86px; min-height:32px; padding:4px 8px;">${[1, 2, 3, 4].map((q) => `<option value="${q}" ${Number(filterQuarter) === q ? 'selected' : ''}>${q}º Trim.</option>`).join('')}</select>` : ''}
+                ${filterMode === 'SEMESTER' ? `<select id="bi-semester" class="form-select mono" style="width:86px; min-height:32px; padding:4px 8px;">${[1, 2].map((s) => `<option value="${s}" ${Number(filterSemester) === s ? 'selected' : ''}>${s}º Sem.</option>`).join('')}</select>` : ''}
+                ${filterMode === 'CUSTOM' ? `<input id="bi-c-start" class="form-control mono" style="width:128px; min-height:32px;" type="date" value="${customStart || dash?.periodo?.start || ''}" /><input id="bi-c-end" class="form-control mono" style="width:128px; min-height:32px;" type="date" value="${customEnd || dash?.periodo?.end || ''}" /><button type="button" class="btn btn-sm btn-accent" id="bi-c-apply">OK</button>` : ''}
+              ` : ''}
               <button type="button" class="btn btn-sm" id="btn-bi-goals">Metas</button>
-              <button type="button" class="btn btn-sm btn-accent" id="btn-bi-import">Importar</button>
               ${aiEnabled ? '<button type="button" class="btn btn-sm" id="btn-bi-ai">IA</button>' : ''}
-              <a class="btn btn-sm" href="/api/bi/export/pdf?${qs}" target="_blank" rel="noopener">PDF</a>
-              <a class="btn btn-sm" href="/api/bi/export/xlsx?${qs}" target="_blank" rel="noopener">XLSX</a>
-              <a class="btn btn-sm" href="/api/bi/export/csv?${qs}" target="_blank" rel="noopener">CSV</a>
+              <details class="bi-export-menu">
+                <summary class="btn btn-sm">Exportar ▾</summary>
+                <div class="bi-export-popover card">
+                  <a href="/api/bi/export/pdf?${qs}" target="_blank" rel="noopener">PDF do Período</a>
+                  <a href="/api/bi/export/xlsx?${qs}" target="_blank" rel="noopener">Planilha Excel (XLSX)</a>
+                  <a href="/api/bi/export/csv?${qs}" target="_blank" rel="noopener">Dados CSV</a>
+                </div>
+              </details>
             </div>
-          </section>
-
-          <section class="bi-kpi-strip">
-            <article class="card bi-kpi-mini"><span class="eyebrow">Faturamento</span><strong class="kpi-value mono">${formatMoney(k.receita_bruta)}</strong><span class="form-hint">Líquida: ${formatMoney(k.receita_liquida)}</span></article>
-            <article class="card bi-kpi-mini"><span class="eyebrow">Lucro Real</span><strong class="kpi-value mono">${formatMoney(k.lucro_liquido_real)}</strong><span class="form-hint">Insumos: ${formatMoney(k.custo_bom_total)} | Retrab.: ${formatMoney(k.custo_nao_qualidade)}</span></article>
-            <article class="card bi-kpi-mini"><span class="eyebrow">Ticket Médio</span><strong class="kpi-value mono">${formatMoney(k.ticket_medio_pa)}</strong><span class="form-hint">${k.pa} atend. / ${k.qnt_servicos} serviços</span></article>
-            <article class="card bi-kpi-mini"><span class="eyebrow">Média/Dia & Hora</span><strong class="kpi-value mono">${formatMoney(k.tmd)}</strong><span class="form-hint">${formatMoney(dash.insights.custo_oportunidade_hora.valor_hora)}/h (${k.dt}d)</span></article>
           </section>
 
           <div class="bi-bento-stage">
-            ${activeTab === 'dre' ? `
-              <div class="bi-bento-2x2">
-                <section class="card bi-card">
-                  <div class="list-card-top">
-                    <strong>Curva de Faturamento vs Meta (${fmtPct(g.atingimento_meta_pct)})</strong>
-                    <span class="badge ${g.custos_fixos_pagos ? 'badge-ok' : 'badge-warn'}">${escapeHtml(g.mensagem_didatica)}</span>
-                  </div>
-                  ${global.CTI_BI_CHARTS.renderRevenueCurveSvg(g.curva_diaria, g.ponto_equilibrio)}
-                </section>
-                ${dreWidget.dreHtml}
-                ${dreWidget.profitGoalHtml}
-                <section class="card bi-card">
-                  <div class="list-card-top"><strong>Dias Fortes da Oficina</strong><span class="form-hint">Receita média por dia da semana</span></div>
-                  <div class="bi-card-scroll">${global.CTI_BI_CHARTS.renderWeekdayHeatmapHtml(dash.insights.mapa_calor_semana)}</div>
-                </section>
-              </div>
-            ` : ''}
-
-            ${activeTab === 'abc' ? `
-              ${global.CTI_BI_CHARTS.renderAbcBarsHtml(dash.abc)}
-              ${dispWidget.html}
-            ` : ''}
-
-            ${activeTab === 'battle' ? battleWidget.html : ''}
-
-            ${activeTab === 'ops' ? global.CTI_BI_WIDGETS.renderOpsQualityTab(opsQuality, legacy, DOMAIN_LABELS) : ''}
+            ${tabHtml}
           </div>
         </div>
       `;
 
       const reload = () => renderBiView(container);
-      container.querySelector('#btn-bi-import')?.addEventListener('click', () => openImportModal(legacy.workspace_cti2025_disponivel, reload));
-      container.querySelector('#btn-hist-reimport')?.addEventListener('click', () => openImportModal(legacy.workspace_cti2025_disponivel, reload));
+      container.querySelector('#btn-hist-reimport')?.addEventListener('click', () => openImportModal(Boolean(legacy?.workspace_cti2025_disponivel), reload));
       container.querySelector('#btn-bi-goals')?.addEventListener('click', () => openGoalsModal(state.settings?.monthly_goals || {}, reload));
-      container.querySelector('#btn-bi-ai')?.addEventListener('click', () => openLocalAiModal(qs));
+      container.querySelector('#btn-bi-ai')?.addEventListener('click', () => openLocalAiModal());
 
       for (const b of container.querySelectorAll('[data-bi-tab]')) {
-        b.addEventListener('click', () => { activeTab = b.getAttribute('data-bi-tab'); reload(); });
+        b.addEventListener('click', () => {
+          activeTab = b.getAttribute('data-bi-tab');
+          if (activeTab === 'compare') global.CTI_BI_COMPARE?.resetCache?.();
+          reload();
+        });
       }
       for (const b of container.querySelectorAll('[data-ops-sub]')) {
         b.addEventListener('click', () => { global.CTI_BI_WIDGETS?.setOpsLeftTab?.(b.getAttribute('data-ops-sub')); reload(); });
       }
-      container.querySelector('#bi-mode').addEventListener('change', (e) => { filterMode = e.target.value; reload(); });
+      container.querySelector('#bi-mode')?.addEventListener('change', (e) => { filterMode = e.target.value; reload(); });
       container.querySelector('#bi-year')?.addEventListener('change', (e) => { filterYear = Number(e.target.value); reload(); });
       container.querySelector('#bi-month')?.addEventListener('change', (e) => { filterMonth = Number(e.target.value); reload(); });
+      container.querySelector('#bi-quarter')?.addEventListener('change', (e) => { filterQuarter = Number(e.target.value); reload(); });
+      container.querySelector('#bi-semester')?.addEventListener('change', (e) => { filterSemester = Number(e.target.value); reload(); });
       container.querySelector('#bi-c-apply')?.addEventListener('click', () => {
         const s = container.querySelector('#bi-c-start').value;
         const e = container.querySelector('#bi-c-end').value;
         if (!s || !e) { Toast.show('Informe data inicial e data final.', 'warning'); return; }
-        customStart = s; customEnd = e; reload();
+        customStart = s;
+        customEnd = e;
+        reload();
       });
-      dreWidget?.bind(container);
-      dispWidget?.bind(container, reload);
-      battleWidget?.bind(container, reload);
+
+      tabWidget?.bind?.(container, reload);
     } catch (err) {
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }

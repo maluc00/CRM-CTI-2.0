@@ -10,7 +10,7 @@
     },
     bancada: {
       title: 'Bancada de Produção',
-      desc: 'Esteira de OS (Kanban, Lista ou Cards) com Undo de 5s (Ctrl+Z), trava de BOM e Modo Cirúrgico.'
+      desc: 'Esteira de OS (Kanban, Lista ou Cards) com Undo de 5s (Ctrl+Z), alerta de estoque e Modo Cirúrgico.'
     },
     clientes: {
       title: 'Carteira de Clientes',
@@ -29,7 +29,7 @@
       desc: 'Lucro real, ponto de equilíbrio, liquidez, simuladores What-If e histórico consolidado.'
     },
     catalogo: {
-      title: 'Catálogo, Ficha BOM, CMP & Kardex',
+      title: 'Serviços & Estoque',
       desc: 'Serviços, peças, combos, custo médio ponderado e controle de ruptura de estoque.'
     },
     'contas-pagar': {
@@ -189,9 +189,54 @@
     container.querySelector('#btn-mobile-gate-force').addEventListener('click', onForceOpen);
   }
 
+  function ensureSidebarTooltipEl() {
+    let tip = document.getElementById('cti-sidebar-tooltip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'cti-sidebar-tooltip';
+      tip.className = 'sidebar-hover-tooltip';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+
+  function bindCollapsedSidebarTooltip(root) {
+    if (!root || root.dataset.tipBound === '1') return;
+    root.dataset.tipBound = '1';
+    const hide = () => ensureSidebarTooltipEl().classList.remove('is-visible');
+    const showFor = (target) => {
+      const shell = root.querySelector('.app-shell');
+      if (!shell || !shell.classList.contains('is-sidebar-collapsed') || global.innerWidth < 768) {
+        hide();
+        return;
+      }
+      const btn = target && target.closest ? target.closest('[data-nav-tooltip]') : null;
+      if (!btn) { hide(); return; }
+      const text = btn.getAttribute('data-nav-tooltip');
+      if (!text) { hide(); return; }
+      const tip = ensureSidebarTooltipEl();
+      const rect = btn.getBoundingClientRect();
+      tip.textContent = text;
+      tip.style.left = `${Math.round(rect.right + 10)}px`;
+      tip.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+      tip.classList.add('is-visible');
+    };
+    root.addEventListener('pointerover', (ev) => showFor(ev.target));
+    root.addEventListener('pointerout', (ev) => {
+      const leaving = ev.target && ev.target.closest ? ev.target.closest('[data-nav-tooltip]') : null;
+      const entering = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest('[data-nav-tooltip]') : null;
+      if (leaving && leaving !== entering) hide();
+    });
+    root.addEventListener('focusin', (ev) => showFor(ev.target));
+    root.addEventListener('focusout', hide);
+    root.addEventListener('click', hide);
+  }
+
   function bindShellDelegatedEvents(root, handlers) {
     if (!root || root.dataset.shellBound === '1') return;
     root.dataset.shellBound = '1';
+    bindCollapsedSidebarTooltip(root);
     root.addEventListener('click', async (ev) => {
       const routeWrap = root.querySelector('#topbar-route-wrap');
       const routeBtn = ev.target.closest('#btn-route-info');
@@ -244,6 +289,7 @@
       else if (btn.id === 'btn-user-toggle-mode') { closeUserMenu(); handlers.toggleBalcaoGestaoMode(); }
       else if (btn.id === 'btn-user-qr') { closeUserMenu(); openLanQrModal(); }
       else if (btn.id === 'btn-user-focus') { closeUserMenu(); handlers.toggleFocusShortcut?.(); }
+      else if (btn.id === 'btn-user-shortcuts' || btn.id === 'btn-sidebar-shortcuts') { closeUserMenu(); global.CTI_KEYBOARD?.openShortcutsGuideModal?.(state.currentRoute); }
       else if (btn.id === 'btn-user-logout') { closeUserMenu(); handlers.doLogout(); }
       else if (btn.id === 'btn-brand-theme') {
         const nextTheme = s.theme_mode === 'titanium-dark' ? 'warm-atelier' : 'titanium-dark';
@@ -392,6 +438,10 @@
           <button type="button" class="user-menu-item" id="btn-user-focus" role="menuitem">
             <span>${settings?.focus_mode ? 'Desativar Modo Foco' : 'Ativar Modo Foco'}</span>
             <span class="kbd">F8</span>
+          </button>
+          <button type="button" class="user-menu-item" id="btn-user-shortcuts" role="menuitem">
+            <span>Atalhos de Teclado</span>
+            <span class="kbd">?</span>
           </button>
           <hr class="user-menu-sep" />
           <button type="button" class="user-menu-item is-danger" id="btn-user-logout" role="menuitem">

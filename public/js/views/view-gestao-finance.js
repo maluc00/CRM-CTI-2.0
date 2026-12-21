@@ -180,7 +180,7 @@
         <div class="module-tabs" style="border-bottom:none; padding-bottom:0;">
           <button type="button" class="module-tab-btn ${costSubTab === 'contas' ? 'active' : ''}" data-cost-tab="contas">Contas & Despesas</button>
           <button type="button" class="module-tab-btn ${costSubTab === 'reposicao' ? 'active' : ''}" data-cost-tab="reposicao">Reposição & Equipamentos</button>
-          <button type="button" class="module-tab-btn ${costSubTab === 'fechamento' ? 'active' : ''}" data-cost-tab="fechamento">Fechamento Mensal</button>
+          <button type="button" class="module-tab-btn ${costSubTab === 'fechamento' ? 'active' : ''}" data-cost-tab="fechamento">DRE & Fechamento</button>
         </div>
         ${costSubTab === 'contas' ? `<button type="button" class="btn btn-accent" id="btn-new-payable"><span class="icon">${icon('plus')}</span><span>Nova Conta</span></button>` : ''}
       </div>
@@ -421,7 +421,7 @@
           <div class="module-actions">
             <div class="segmented">
               <button type="button" class="segmented-btn ${commBase === 'BRUTO' ? 'is-active' : ''}" data-comm-base="BRUTO">Sobre Bruto</button>
-              <button type="button" class="segmented-btn ${commBase === 'LIQUIDO_BOM' ? 'is-active' : ''}" data-comm-base="LIQUIDO_BOM">Líquido BOM</button>
+              <button type="button" class="segmented-btn ${commBase === 'LIQUIDO_BOM' ? 'is-active' : ''}" data-comm-base="LIQUIDO_BOM">Líquido (s/ materiais)</button>
             </div>
             <button type="button" class="btn btn-accent" id="btn-new-partner">
               <span class="icon">${icon('plus')}</span><span>Novo Parceiro</span>
@@ -444,7 +444,7 @@
                 <div class="list-card-top"><span>OS no Período</span><strong class="mono">${row.total_os}</strong></div>
                 <div class="list-card-top"><span>${commBase === 'LIQUIDO_BOM' ? 'Receita Bruta OS' : 'Receita Base'}</span><span class="mono">${formatMoney(row.receita_bruta_os)}</span></div>
                 ${commBase === 'LIQUIDO_BOM' ? `
-                  <div class="list-card-top"><span>Custo BOM</span><span class="mono">- ${formatMoney(row.custo_bom_total)}</span></div>
+                  <div class="list-card-top"><span>Custo Materiais</span><span class="mono">- ${formatMoney(row.custo_bom_total)}</span></div>
                   <div class="list-card-top"><span>Base de Cálculo</span><span class="mono">${formatMoney(Math.max(0, Number(row.receita_bruta_os || 0) - Number(row.custo_bom_total || 0)))}</span></div>
                 ` : ''}
                 <div class="list-card-top"><span>Já Pago</span><span class="mono">${formatMoney(row.comissao_paga)}</span></div>

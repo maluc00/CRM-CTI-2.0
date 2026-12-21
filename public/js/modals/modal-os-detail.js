@@ -221,13 +221,15 @@
   }
 
   function openReworkModal(order, onUpdated) {
-    const { ModalManager, Toast } = global.CTI_UI;
+    const { ModalManager, Toast, escapeHtml } = global.CTI_UI;
     const causes = ['Descolamento de solda', 'Folga / regulagem', 'Peça / componente defeituoso', 'Desalinhamento', 'Risco / manuseio', 'Outro motivo técnico'];
+    const items = Array.isArray(order.itens) ? order.itens : [];
+    const defaultCheck = (it) => items.length <= 1 || it.tipo === 'SERVICO';
 
     ModalManager.open({
       size: 'sm',
       title: `Retorno em Garantia (${order.codigo_os})`,
-      subtitle: 'Gera OS vinculada com receita R$ 0,00 e apura custo da não-qualidade',
+      subtitle: 'Gera OS vinculada com receita R$ 0,00 sem alterar a ordem original',
       guardDirty: true,
       bodyHtml: `
         <div class="auth-form">
@@ -237,6 +239,20 @@
               ${causes.map((c) => `<option value="${c}">${c}</option>`).join('')}
             </select>
           </div>
+          ${items.length > 0 ? `
+            <div class="form-group">
+              <span class="form-label">Quais itens voltaram?</span>
+              <div class="cli-badge-toggles">
+                ${items.map((it) => `
+                  <label class="cli-chk-line">
+                    <input type="checkbox" class="rw-item-chk" value="${it.id}" ${defaultCheck(it) ? 'checked' : ''} />
+                    <span>${escapeHtml(it.descricao)} <span class="form-hint">(${it.tipo === 'PRODUTO' ? 'peça' : 'serviço'})</span></span>
+                  </label>
+                `).join('')}
+              </div>
+              <span class="form-hint">Só os itens marcados darão baixa de material no estoque.</span>
+            </div>
+          ` : ''}
           <div class="form-group">
             <label class="form-label" for="rw-detalhe">Complemento (opcional)</label>
             <input id="rw-detalhe" class="form-control" type="text" placeholder="Observação técnica" />
@@ -248,12 +264,20 @@
         const rwSaveBtn = win.querySelector('[data-rw-save]');
         win.querySelector('[data-rw-cancel]').addEventListener('click', () => ModalManager.closeTop());
         rwSaveBtn.addEventListener('click', async () => {
-          rwSaveBtn.disabled = true;
           const base = win.querySelector('#rw-causa').value;
           const extra = win.querySelector('#rw-detalhe').value.trim();
           const causa = extra ? `${base}: ${extra}` : base;
+          const itemChks = [...win.querySelectorAll('.rw-item-chk')];
+          const selectedIds = itemChks.filter((el) => el.checked).map((el) => Number(el.value));
+          if (itemChks.length > 0 && selectedIds.length === 0) {
+            Toast.show('Marque pelo menos um item que voltou em garantia.', 'warning');
+            return;
+          }
+          rwSaveBtn.disabled = true;
           try {
-            const res = await global.CTI_API.post(`/api/os/${order.id}/retrabalho`, { causa_raiz_retrabalho: causa });
+            const payload = { causa_raiz_retrabalho: causa };
+            if (itemChks.length > 0) payload.item_ids = selectedIds;
+            const res = await global.CTI_API.post(`/api/os/${order.id}/retrabalho`, payload);
             ctrl.markClean();
             ctrl.close();
             Toast.show(`${res.order.codigo_os} aberta em garantia.`, 'ok');
@@ -370,7 +394,7 @@
         ${order.status === 'FILA' ? `<button type="button" class="btn btn-sm" id="det-btn-start-bench">Iniciar Produção</button>` : ''}
         ${order.status === 'AGUARDANDO_PECA' ? `<button type="button" class="btn btn-sm" id="det-btn-resume-bench">Retomar Produção</button>` : ''}
         ${order.status === 'BANCADA' ? `<button type="button" class="btn btn-sm" id="det-btn-ready">Marcar Pronto</button>` : ''}
-        ${order.status === 'ENTREGUE' ? `<button type="button" class="btn btn-sm" id="det-btn-rework">Garantia / Retrabalho</button>` : ''}
+        ${order.status === 'ENTREGUE' && !order.eh_garantia ? `<button type="button" class="btn btn-sm" id="det-btn-rework">Garantia / Retrabalho</button>` : ''}
         ${order.status !== 'CANCELADA' && (order.status !== 'ENTREGUE' || Number(order.saldo_devedor) > 0.009) ? `<button type="button" class="btn btn-sm" id="det-btn-pay-adjust">Pagamentos / Desconto</button>` : ''}
         ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-sm btn-danger" id="det-btn-cancel">Cancelar OS</button>` : ''}
         ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-accent" id="det-btn-deliver">${Number(order.saldo_devedor) > 0 ? 'Quitar e Entregar' : 'Marcar Entregue'}</button>` : ''}
@@ -518,7 +542,7 @@
             const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'CANCELADA', motivo_cancelamento: motivo });
             ctrl.markClean();
             ctrl.close();
-            Toast.show(`${order.codigo_os} cancelada (BOM/Caixa estornados).`, 'ok');
+            Toast.show(`${order.codigo_os} cancelada (Estoque/Caixa estornados).`, 'ok');
             if (opts.onUpdated) opts.onUpdated(res.order);
           } catch (err) {
             Toast.show(err.message, 'danger');

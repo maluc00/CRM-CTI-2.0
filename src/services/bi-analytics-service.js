@@ -378,10 +378,11 @@ function buildGoalsAndBreakEven(db, ctx) {
   const atingEqPct = pontoEquilibrio > 0 ? roundMoney((recBruta / pontoEquilibrio) * 100) : (recBruta > 0 ? 100 : 0);
   const custosFixosPagos = pontoEquilibrio > 0 ? recBruta >= pontoEquilibrio : recBruta > 0;
   const diaMesEq = diaEquilibrio ? Number(diaEquilibrio.slice(8, 10)) : null;
+  const atingEqFmt = String(atingEqPct.toFixed(1)).replace('.', ',');
   const mensagem = custosFixosPagos && diaEquilibrio
     ? `Custos fixos de ${formatBrl(periodFixed)} pagos no dia ${diaMesEq} (${diaEquilibrio}). Toda receita extra vira margem livre.`
-    : (recBruta > 0 ? `${atingEqPct}% do equilibrio atingido. Faltam ${formatBrl(Math.max(0, roundMoney(pontoEquilibrio - recBruta)))} para cobrir custos fixos (${formatBrl(pontoEquilibrio)}).`
-      : `Sem faturamento registrado no periodo. Ponto de equilibrio estimado em ${formatBrl(pontoEquilibrio)}.`);
+    : (recBruta > 0 ? `${atingEqFmt}% do equilíbrio atingido. Faltam ${formatBrl(Math.max(0, roundMoney(pontoEquilibrio - recBruta)))} para cobrir custos fixos (${formatBrl(pontoEquilibrio)}).`
+      : `Sem faturamento registrado no período. Ponto de equilíbrio estimado em ${formatBrl(pontoEquilibrio)}.`);
 
   return {
     faturamento_meta: faturamentoMeta, meta_diaria: metaDiaria, horas_jornada_dia: horasJornadaDia,
@@ -506,9 +507,10 @@ function compareMultiPeriods(db, payload = {}) {
   const bestRec = [...comparacoes].sort((a, b) => b.receita_bruta - a.receita_bruta)[0];
   const bestTmd = [...comparacoes].sort((a, b) => b.tmd - a.tmd)[0];
   const last = comparacoes[comparacoes.length - 1];
+  const lastVarFmt = String(last.var_receita_pct.toFixed(1)).replace('.', ',');
   return {
     comparacoes,
-    resumo: { melhor_periodo_receita: bestRec.label, melhor_periodo_tmd: bestTmd.label, variacao_global_receita_pct: last.var_receita_pct, mensagem: `Lider em receita: ${bestRec.label} (${formatBrl(bestRec.receita_bruta)}). Variacao ponta a ponta: ${last.var_receita_pct >= 0 ? '+' : ''}${last.var_receita_pct}%.` }
+    resumo: { melhor_periodo_receita: bestRec.label, melhor_periodo_tmd: bestTmd.label, variacao_global_receita_pct: last.var_receita_pct, mensagem: `Líder em receita: ${bestRec.label} (${formatBrl(bestRec.receita_bruta)}). Variação ponta a ponta: ${last.var_receita_pct >= 0 ? '+' : ''}${lastVarFmt}%.` }
   };
 }
 
