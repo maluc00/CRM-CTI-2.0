@@ -237,45 +237,50 @@
   --radius-xl: 24px;
 }
 
-/* Seletor visual de temas & cores */
-.theme-swatch-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 8px;
-}
-.theme-swatch-card {
+/* Seletor compacto de temas & cores */
+.theme-chip-row {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 6px;
-  padding: 9px 10px;
-  border-radius: var(--radius-md);
+}
+.theme-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 3px 10px 3px 6px;
+  border-radius: var(--radius-pill);
   border: 1.5px solid var(--border-subtle);
   background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
-  text-align: left;
-  transition: border-color var(--duration-fast) ease, transform var(--duration-spring) var(--ease-spring);
+  white-space: nowrap;
+  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
-.theme-swatch-card:hover { border-color: var(--border-strong); }
-.theme-swatch-card.is-active { border-color: var(--accent-color); box-shadow: 0 0 0 2px var(--accent-ring); }
-.theme-swatch-preview {
-  display: flex;
-  height: 22px;
-  border-radius: 5px;
-  overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+.theme-chip-btn:hover { border-color: var(--border-strong); }
+.theme-chip-btn.is-active {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--accent-color);
 }
-.theme-swatch-preview > span { flex: 1; }
-.theme-swatch-name { font-size: 12px; font-weight: 700; color: var(--text-primary); }
-.theme-swatch-hint { font-size: 10.5px; color: var(--text-secondary); }
-.accent-dots-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.theme-chip-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  flex-shrink: 0;
+}
+.accent-dots-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .accent-dot-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 9999px;
   border: 2px solid transparent;
   cursor: pointer;
   padding: 0;
-  transition: transform var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease;
 }
 .accent-dot-btn:hover { transform: scale(1.1); }
 .accent-dot-btn.is-active { border-color: var(--text-primary); box-shadow: 0 0 0 2px var(--bg-card); }

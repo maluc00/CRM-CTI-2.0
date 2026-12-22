@@ -14,16 +14,16 @@
       <input type="hidden" id="cfg-theme" value="${escapeHtml(curTheme)}" />
       <input type="hidden" id="cfg-radius" value="${escapeHtml(curRadius)}" />
       <input type="hidden" id="cfg-density" value="${escapeHtml(curDensity)}" />
-      <div class="theme-swatch-grid" role="radiogroup" aria-label="Escolha o tema da oficina">
-        ${theme.THEMES.map((t) => `
-          <button type="button" class="theme-swatch-card ${curTheme === t.id ? 'is-active' : ''}" data-theme-pick="${t.id}" aria-pressed="${curTheme === t.id ? 'true' : 'false'}">
-            <span class="theme-swatch-preview" aria-hidden="true">
-              ${t.swatches.map((c) => `<span style="background:${c};"></span>`).join('')}
-            </span>
-            <span class="theme-swatch-name">${escapeHtml(t.label)}</span>
-            <span class="theme-swatch-hint">${escapeHtml(t.hint)}</span>
-          </button>
-        `).join('')}
+      <div class="form-group">
+        <span class="form-label">Tema</span>
+        <div class="theme-chip-row" role="radiogroup" aria-label="Escolha o tema da oficina">
+          ${theme.THEMES.map((t) => `
+            <button type="button" class="theme-chip-btn ${curTheme === t.id ? 'is-active' : ''}" data-theme-pick="${t.id}" aria-pressed="${curTheme === t.id ? 'true' : 'false'}" title="${escapeHtml(t.hint)}">
+              <span class="theme-chip-dot" style="background:linear-gradient(135deg, ${t.swatches[0]} 50%, ${t.swatches[2]} 50%);"></span>
+              <span>${escapeHtml(t.label)}</span>
+            </button>
+          `).join('')}
+        </div>
       </div>
 
       <div class="form-group">
@@ -32,26 +32,29 @@
           ${theme.ACCENT_PRESETS.map((p) => `
             <button type="button" class="accent-dot-btn ${yiqInfo.hex.toUpperCase() === p.hex.toUpperCase() ? 'is-active' : ''}" data-accent-pick="${p.hex}" title="${escapeHtml(p.label)}" aria-label="${escapeHtml(p.label)}" style="background:${p.hex};"></button>
           `).join('')}
-          <input id="cfg-accent" type="color" value="${escapeHtml(yiqInfo.hex)}" title="Cor personalizada" style="width:40px; height:30px; border:none; background:none; cursor:pointer;" />
-          <span id="yiq-preview" class="badge" style="background:${yiqInfo.hex}; color:${yiqInfo.contrastText}; border-color:${yiqInfo.hex};">Contraste OK</span>
+          <input id="cfg-accent" type="color" value="${escapeHtml(yiqInfo.hex)}" title="Cor personalizada" style="width:34px; height:26px; border:none; background:none; cursor:pointer; padding:0;" />
+          <span id="yiq-preview" class="badge" style="background:${yiqInfo.hex}; color:${yiqInfo.contrastText}; border-color:${yiqInfo.hex}; font-size:10.5px;">OK</span>
         </div>
       </div>
 
-      <div class="grid-2" style="gap:10px;">
-        <div class="form-group">
-          <span class="form-label">Estilo dos Cantos</span>
-          <div class="segmented">
-            ${theme.RADIUS_OPTIONS.map((r) => `<button type="button" class="segmented-btn ${curRadius === r.id ? 'is-active' : ''}" data-radius-pick="${r.id}">${escapeHtml(r.label)}</button>`).join('')}
+      <details class="disclosure-box" style="padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-secondary);">Cantos & Densidade</summary>
+        <div class="auth-form" style="margin-top:8px; gap:8px;">
+          <div class="list-card-top" style="gap:8px;">
+            <span class="form-hint" style="font-weight:600;">Cantos</span>
+            <div class="segmented">
+              ${theme.RADIUS_OPTIONS.map((r) => `<button type="button" class="segmented-btn ${curRadius === r.id ? 'is-active' : ''}" data-radius-pick="${r.id}">${escapeHtml(r.label)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="list-card-top" style="gap:8px;">
+            <span class="form-hint" style="font-weight:600;">Tabelas</span>
+            <div class="segmented">
+              <button type="button" class="segmented-btn ${curDensity === 'comfortable' ? 'is-active' : ''}" data-density-pick="comfortable">Confortável</button>
+              <button type="button" class="segmented-btn ${curDensity === 'compact' ? 'is-active' : ''}" data-density-pick="compact">Compacta</button>
+            </div>
           </div>
         </div>
-        <div class="form-group">
-          <span class="form-label">Densidade das Tabelas</span>
-          <div class="segmented">
-            <button type="button" class="segmented-btn ${curDensity === 'comfortable' ? 'is-active' : ''}" data-density-pick="comfortable">Confortável</button>
-            <button type="button" class="segmented-btn ${curDensity === 'compact' ? 'is-active' : ''}" data-density-pick="compact">Compacta</button>
-          </div>
-        </div>
-      </div>
+      </details>
     `;
   }
 

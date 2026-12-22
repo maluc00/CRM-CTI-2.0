@@ -173,16 +173,13 @@
               </div>
             </section>
 
-            <section class="card card-pad auth-form" style="grid-column: 1 / -1;">
-              <div class="list-card-top" style="flex-wrap:wrap; gap:8px;">
-                <h2 class="modal-title" style="margin:0;">Tema, Cores & Estilo Visual</h2>
-                <label class="switch" title="Modo Foco Universal (F8)">
-                  <input type="checkbox" id="cfg-focus" ${s.focus_mode ? 'checked' : ''} />
-                  <span class="switch-track"></span>
-                </label>
-              </div>
-              <p class="form-hint" style="margin-top:-6px;">As alterações aparecem ao vivo. Clique em Salvar Minha Oficina para manter.</p>
+            <section class="card card-pad auth-form">
+              <h2 class="modal-title">Aparência & Sons</h2>
               ${global.CTI_THEME_PICKER ? global.CTI_THEME_PICKER.renderHtml(s) : ''}
+              <div class="list-card-top">
+                <div><strong>Modo Foco Universal (F8)</strong><p class="form-hint">Reduz distrações visuais durante o expediente.</p></div>
+                <label class="switch"><input type="checkbox" id="cfg-focus" ${s.focus_mode ? 'checked' : ''} /><span class="switch-track"></span></label>
+              </div>
               <div class="list-card-top">
                 <div><strong>Alertas Sonoros</strong><p class="form-hint">Sinais sutis de bancada, caixa e rede (offline).</p></div>
                 <label class="switch"><input type="checkbox" id="cfg-sound-enabled" ${global.CTI_AUDIO?.isEnabled() !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
