@@ -25,27 +25,28 @@ Não depende de internet nem de serviços em nuvem para funcionar. Internet só 
 
 ### Balcão (uso diário)
 
-- **Atendimento e ordens de serviço:** abertura de OS em três formatos (Express em uma linha, Completo e Lote), edição completa pós-abertura com re-baixa atômica de insumos, pagamentos em múltiplas formas (split, sinal, cortesia e desconto editável), comprovante em imagem PNG para envio via WhatsApp, retrabalho e garantia vinculados à OS de origem com causa raiz obrigatória.
-- **Bancada:** visualização em Kanban e Lista com navegação **Em Andamento** e **Histórico** paginado, avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), **Modo Cirúrgico** em 2 colunas com filtros operacionais e destaque para OS paradas acima de 72h.
+- **Atendimento e ordens de serviço:** abertura de OS em três formatos (Express em uma linha, Completo e Lote), edição completa pós-abertura com re-baixa atômica de insumos, busca/autocompletar por nome no check-in, pagamentos em múltiplas formas (`1x` a `12x`, taxa PIX opcional, split, sinal, cortesia e desconto editável), **Fila de Atenção** compacta paginada com *"Ocultar hoje"*, e **cartão digital PNG tipográfico (2x Retina)** para envio via WhatsApp.
+- **Bancada:** visualização em Kanban e Lista paginada com navegação **Em Andamento** e **Histórico** paginado, barra compacta em 1 linha, avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), **Modo Cirúrgico** em 2 colunas e destaque para OS paradas acima de 72h.
 - **Fluxo da OS:** `FILA` → `BANCADA` → `PRONTO` → `ENTREGUE`, com `CANCELADA` como saída a qualquer momento (`AGUARDANDO_PECA` preservado apenas para compatibilidade de dados legados).
-- **Clientes:** cadastro sem duplicidade com telefone normalizado (E.164), reutilização da última armação em 1 clique, detecção de linha fixa, busca sem acento, prontuário completo, alerta de garantia e fotos antes/depois comprimidas em WebP.
-- **Caixa e PDV:** caixa separado em três colunas (dinheiro na gaveta, PIX e maquininha com bruto, taxa e líquido), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`) com split de pagamentos, troco rápido, QR Code PIX gerado localmente (BRCode EMVCo), sangria, suprimento, estorno e fechamento cego por contagem de cédulas e moedas.
+- **Clientes:** cadastro sem duplicidade com telefone normalizado (E.164), reutilização da última armação em 1 clique, detecção de linha fixa, busca sem acento, badges manuais/automáticas (ocultáveis na lista), prontuário completo e fotos antes/depois comprimidas em WebP.
+- **Caixa e PDV:** **Resumo do Turno** unificado em 1 card horizontal com quebra de taxas por modalidade (`Espécie`, `PIX`, `Débito`, `Crédito 1x`, `Parcelado 2x–5x / 6x+`), motor central de taxas (`1x–12x` + PIX opcional com snapshot imutável), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`) com troco rápido, QR Code PIX gerado localmente (BRCode EMVCo), sangria, suprimento, estorno exato e fechamento cego por contagem de cédulas e moedas.
 - **Avisos de WhatsApp:** fila focada em OS prontas e réguas de retorno (pós-venda, fim de garantia, reativação, aniversariantes), histórico de envios, editor de mensagens com variações (spintax) e tags dinâmicas.
 
 ### Gestão (acesso restrito)
 
-- **Super BI & DRE:** painel sem scroll no desktop com 4 abas (`Visão & DRE`, `Preços & Cenários`, `Comparar & Previsão`, `Oficina & Dados`), custo da não-qualidade (retrabalho), curva ABC, ponto de equilíbrio, mapa de calor semanal, comparação entre períodos, simulador de reajuste, previsão em três cenários e exportação para PDF, XLSX e CSV.
+- **Fechamento & Resumo (dentro de Atendimento):** recortes **Semanal, Quinzenal, Mensal e Anual**, delta `% vs período anterior`, quebra de meios de pagamento e taxas, **Ranking de Serviços** sem duplicidades (nome canônico), tabela anual unificada (12 meses, trimestres e semestres), **Banco de Indicadores & Insights** determinísticos offline e **exportação em PDF**.
+- **Super BI & DRE:** painel com 4 abas (`Visão & DRE`, `Preços & Cenários`, `Comparar & Previsão`, `Oficina & Dados`) mais `Resumo Anual`, custo da não-qualidade (retrabalho), curva ABC, ponto de equilíbrio, mapa de calor semanal, comparação entre períodos, simulador de reajuste, previsão em três cenários e exportação para PDF, XLSX e CSV.
 - **Importação de histórico:** leitura de planilhas XLSX ou CSV para trazer o faturamento de anos anteriores para dentro do BI.
-- **Catálogo, ficha técnica e estoque:** serviços, produtos e insumos, ficha técnica (BOM) com custo médio ponderado, combos com margem real e kardex de movimentações. Estoque baixo ou negativo gera alerta, mas não bloqueia o técnico.
-- **Custos & Fechamento:** gestão integrada de contas a pagar por categoria, sugestões automáticas de reposição de estoque pelo giro real, manutenção preventiva de equipamentos, fechamento mensal consolidado e projeção de liquidez em 15 dias.
+- **Serviços & Estoque:** serviços, produtos e insumos, ficha técnica (BOM) com custo médio ponderado, compra em lote atômica, combos inteligentes com margem real, galeria WebP e movimentações paginadas. Estoque baixo ou negativo gera alerta, mas não bloqueia o técnico.
+- **Contas & DRE (linguagem humana):** abas **`O Que Pagar`** (com filtro por categoria), **`Extrato do Mês`** (com quebra de meios/taxas e **Exportar PDF**) e **`Oficina (Mais)`** (reposição sugerida pelo giro e manutenção preventiva de equipamentos), além da projeção de liquidez em 15 dias.
 - **Comissões:** opcional, para oficinas que trabalham com parceiros técnicos.
-- **Configurações (hub unificado):** operadores e auditoria paginada, rede local e dispositivos conectados, impressora e sound design local, cofre de backup, atualizações, diagnóstico do sistema e IA local.
+- **Configurações (4 áreas limpas):** **`Minha Oficina`** (identidade, 5 temas curados + cor YIQ + cantos/densidade + opção por aparelho, impressora térmica e *Opções Avançadas*), **`Financeiro`** (chave PIX e tabela de taxas `1x–12x` + PIX), **`Equipe & Acesso`** (operadores/auditoria, rede LAN/QR e badges) e **`Backup & Sistema`** (backup em 1 clique + *Opções Avançadas* com nuvem, atualizações, simulador e diagnóstico SQLite).
 
 ### Módulos opcionais
 
 - **Afiação e cutelaria:** desligado por padrão (`OPTICAL_ONLY`). Pode ser ativado como modo híbrido ou exclusivo nas configurações. Enquanto desligado, nada relacionado aparece na interface.
 - **Envio automático de WhatsApp:** por padrão as mensagens abrem no `wa.me`. É possível configurar um conector de API (Evolution, Z-API, Meta Cloud API ou webhook), com janela de horário comercial, intervalo aleatório entre envios e bloqueio automático de telefones fixos.
-- **IA local:** desligada por padrão. Aceita apenas servidores rodando na própria máquina ou na rede (Ollama ou LM Studio / compatível com OpenAI). Dados pessoais como CPF e telefone são removidos antes do envio.
+- **Assistente de IA (Modo Gestão):** desligado por padrão. Suporta **IA Local** (Ollama / LM Studio) ou **API Externa** (**Gemini API** ou compatível com **OpenAI/OpenRouter/Groq**), com chave de API selada apenas no servidor, cache local de 30 min e auditoria prévia do contexto. Apenas totais agregados e insights anonimizados são enviados (zero nomes, telefones, CPFs ou CNPJs).
 
 ## Requisitos
 
@@ -130,6 +131,10 @@ A conexão é HTTP simples dentro da rede local.
 
 | Atalho | Ação |
 | :--- | :--- |
+| `?` ou `F1` | Guia rápido de atalhos da tela atual |
+| `/` | Focar busca da tela atual |
+| `G` + letra | Navegação rápida (`A/B/C/X/W` e `I/E/P/,` na Gestão) |
+| `Alt+A` / `Ctrl+Shift+I` | Assistente IA de Gestão (somente no Modo Gestão) |
 | `F2` | Caixa |
 | `F3` | WhatsApp |
 | `F4` | Nova ordem de serviço |
@@ -229,13 +234,13 @@ Sem internet, a verificação falha silenciosamente e o sistema continua funcion
 
 ## Impressão
 
-Comprovantes e etiquetas são gerados em ESC/POS e se ajustam ao formato configurado: bobina de 80 mm, 76 mm ou 58 mm, etiqueta 50x30 mm ou folha A4.
+Comprovantes e etiquetas são gerados em ESC/POS com vias separadas (**Cliente Impressa**, **Cliente Digital/PNG**, **Oficina** e **Completa c/ Picote**) e formatos térmicos: **bobina de 80 mm, 76 mm ou 58 mm** e **etiqueta 50x30 mm** (com editor de composição, 3 presets em 1 clique e prévia com a última OS real ou cartão PNG).
 
 Três formas de saída:
 
 - **Rede/Wi-Fi:** envio direto para o IP da impressora na porta 9100. Funciona também quando o comando parte de um celular.
 - **USB no Windows:** envio RAW pelo spooler do Windows (`src/utils/winspool-raw.ps1`), sem caixa de diálogo do navegador, com suporte a corte de papel e abertura de gaveta.
-- **Navegador:** pré-visualização e impressão comum, usada para A4, PDF ou quando não há impressora térmica configurada.
+- **Navegador:** pré-visualização e impressão comum com `@page` dinâmico, usada para PDF ou quando não há impressora térmica configurada.
 
 ## Testes e auditoria
 
@@ -244,7 +249,7 @@ npm test
 npm run audit
 ```
 
-Os testes usam o executor nativo `node --test` e estão organizados por fase de desenvolvimento (`tests/phase1.test.js` a `tests/phase6.test.js`). A auditoria verifica se nenhum arquivo passa de 600 linhas e se não há emojis no repositório.
+Os testes usam o executor nativo `node --test` (**23 suítes**: `phase0`–`phase6` e `wave1`–`wave13`). A auditoria verifica se nenhum arquivo passa de 600 linhas e se não há emojis no repositório.
 
 ## Documentação
 
