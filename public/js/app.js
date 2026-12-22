@@ -425,26 +425,22 @@
         ? {
           ...(status.settings || {}),
           theme_mode: localPrefs.theme_mode || status.settings?.theme_mode,
+          accent_color: localPrefs.accent_color || status.settings?.accent_color,
+          ui_custom_theme: localPrefs.ui_custom_theme || status.settings?.ui_custom_theme,
           focus_mode: localPrefs.focus_mode !== undefined ? Boolean(localPrefs.focus_mode) : Boolean(status.settings?.focus_mode),
-          switches: {
-            ...(status.settings?.switches || {}),
-            compact_tables: localPrefs.compact_tables !== undefined
-              ? Boolean(localPrefs.compact_tables)
-              : Boolean(status.settings?.switches?.compact_tables)
-          }
+          switches: { ...(status.settings?.switches || {}), compact_tables: localPrefs.compact_tables !== undefined ? Boolean(localPrefs.compact_tables) : Boolean(status.settings?.switches?.compact_tables) }
         }
         : (status.settings || {});
       global.CTI_THEME.applyThemeSettings(effectiveSettings);
 
       const savedMode = localPrefs.activeMode === 'BALCAO' || localPrefs.activeMode === 'GESTAO' ? localPrefs.activeMode : null;
-      const nextMode = preferredMode && canGestao
-        ? preferredMode
-        : (canGestao ? (global.CTI_STATE.state.operator ? global.CTI_STATE.state.activeMode : (savedMode || 'GESTAO')) : 'BALCAO');
+      const nextMode = preferredMode && canGestao ? preferredMode : (canGestao ? (global.CTI_STATE.state.operator ? global.CTI_STATE.state.activeMode : (savedMode || 'GESTAO')) : 'BALCAO');
       if (preferredMode && canGestao) global.CTI_SHELL_HELPERS.saveLocalUiPrefs({ activeMode: nextMode });
       const resolvedHash = hashRoute ? resolveAppRoute(hashRoute) : '';
       const initialRoute = resolvedHash
         ? (canGestao ? resolvedHash : (global.CTI_VIEW_BALCAO.getBalcaoNavItems().some((i) => i.id === resolvedHash) ? resolvedHash : 'atendimento'))
         : (global.CTI_STATE.state.currentRoute || 'atendimento');
+      const nextSidebar = global.CTI_STATE.state.operator ? global.CTI_STATE.state.sidebarCollapsed : (localPrefs.sidebarCollapsed !== undefined ? Boolean(localPrefs.sidebarCollapsed) : defaultCompact);
 
       global.CTI_STATE.setState({
         status,
@@ -452,8 +448,9 @@
         gestaoElevated: Boolean(status.gestao_elevated),
         activeMode: nextMode,
         settings: effectiveSettings,
+        domainFilter: global.CTI_STATE.state.operator ? global.CTI_STATE.state.domainFilter : (localPrefs.domainFilter || 'ALL'),
         connectedClients: status.connected_clients || 0,
-        sidebarCollapsed: global.CTI_STATE.state.operator ? global.CTI_STATE.state.sidebarCollapsed : defaultCompact,
+        sidebarCollapsed: nextSidebar,
         currentRoute: initialRoute
       }, { forceViewRender: true });
       global.CTI_STATE.connectWebSocket();
@@ -527,15 +524,20 @@
   }
 
   let simBannerActive = false;
-  let simBannerDismissed = false;
+  let simBannerDismissed = global.CTI_SHELL_HELPERS.isSimBannerDismissed();
   function updateSimBanner(isActive) {
     simBannerActive = Boolean(isActive);
+    if (!simBannerActive && simBannerDismissed) {
+      simBannerDismissed = false;
+      global.CTI_SHELL_HELPERS.setSimBannerDismissed(false);
+    }
     const el = document.getElementById('sim-mode-banner');
     if (el) el.style.display = (simBannerActive && !simBannerDismissed) ? 'flex' : 'none';
   }
   document.addEventListener('click', (ev) => {
     if (ev.target && ev.target.closest && ev.target.closest('#btn-dismiss-sim-banner')) {
       simBannerDismissed = true;
+      global.CTI_SHELL_HELPERS.setSimBannerDismissed(true);
       updateSimBanner(simBannerActive);
     }
   });
@@ -584,9 +586,9 @@
   global.addEventListener('hashchange', () => {
     if (!global.CTI_STATE.state.operator) return;
     const nextHash = (global.location.hash || '').replace(/^#/, '');
-    if (nextHash && nextHash !== global.CTI_STATE.state.currentRoute) {
-      navigate(nextHash);
-    }
+    if (!nextHash) return;
+    const resolved = resolveAppRoute(nextHash);
+    if (resolved !== global.CTI_STATE.state.currentRoute) navigate(nextHash);
   });
   global.addEventListener('DOMContentLoaded', () => {
     loadStatusAndBoot().then?.(() => syncSimBannerFromServer());

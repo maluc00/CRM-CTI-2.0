@@ -395,6 +395,13 @@
               usb_printer_name: container.querySelector('#cfg-usb-printer').value.trim()
             }
           });
+          global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({
+            theme_mode: updated.settings.theme_mode,
+            accent_color: updated.settings.accent_color,
+            focus_mode: Boolean(updated.settings.focus_mode),
+            ui_custom_theme: updated.settings.ui_custom_theme,
+            compact_tables: Boolean(updated.settings.switches?.compact_tables)
+          });
           global.CTI_THEME.applyThemeSettings(updated.settings);
           global.CTI_STATE.setState({ settings: updated.settings });
           Toast.show('Configurações da oficina salvas.', 'ok');

@@ -2,6 +2,19 @@
   'use strict';
 
   const UI_PREFS_KEY = 'cti_ui_prefs';
+  const SIM_DISMISS_KEY = 'cti_sim_banner_dismissed_v1';
+
+  function isSimBannerDismissed() {
+    try { return Boolean(global.sessionStorage && global.sessionStorage.getItem(SIM_DISMISS_KEY) === '1'); } catch (_e) { return false; }
+  }
+
+  function setSimBannerDismissed(flag) {
+    try {
+      if (!global.sessionStorage) return;
+      if (flag) global.sessionStorage.setItem(SIM_DISMISS_KEY, '1');
+      else global.sessionStorage.removeItem(SIM_DISMISS_KEY);
+    } catch (_e) { /* noop */ }
+  }
 
   const ROUTE_META = {
     atendimento: {
@@ -266,7 +279,11 @@
       if (navBtn) return handlers.navigate(navBtn.getAttribute('data-nav'));
 
       const domBtn = ev.target.closest('[data-dom-filter]');
-      if (domBtn) return global.CTI_STATE.setState({ domainFilter: domBtn.getAttribute('data-dom-filter') }, { reason: 'domain' });
+      if (domBtn) {
+        const nextDom = domBtn.getAttribute('data-dom-filter');
+        saveLocalUiPrefs({ domainFilter: nextDom });
+        return global.CTI_STATE.setState({ domainFilter: nextDom }, { reason: 'domain' });
+      }
 
       const btn = ev.target.closest('button');
       if (!btn || !btn.id) return;
@@ -277,7 +294,11 @@
         root.querySelector('#btn-user-menu')?.setAttribute('aria-expanded', 'false');
       };
 
-      if (btn.id === 'btn-toggle-sidebar') setState({ sidebarCollapsed: !state.sidebarCollapsed }, { reason: 'sidebar' });
+      if (btn.id === 'btn-toggle-sidebar') {
+        const nextCollapsed = !state.sidebarCollapsed;
+        saveLocalUiPrefs({ sidebarCollapsed: nextCollapsed });
+        setState({ sidebarCollapsed: nextCollapsed }, { reason: 'sidebar' });
+      }
       else if (btn.id === 'btn-spotlight-mobile') handlers.triggerSpotlight();
       else if (btn.id === 'btn-top-pdv-mob') handlers.openPdvModal({ tab: 'pendencias' });
       else if (btn.id === 'btn-top-update-alert') handlers.openUpdateAlert();
@@ -459,6 +480,8 @@
     renderUserMenuHtml,
     loadLocalUiPrefs,
     saveLocalUiPrefs,
+    isSimBannerDismissed,
+    setSimBannerDismissed,
     openLanQrModal,
     openMobileDrawer,
     renderMobileGestaoGate,

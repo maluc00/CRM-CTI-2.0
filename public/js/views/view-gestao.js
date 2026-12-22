@@ -27,8 +27,9 @@
     diagnostico: { tab: 'backup', advOpen: true, advTab: 'diagnostico' }
   };
 
-  let activeConfigTab = 'oficina';
-  let activeEquipeSubTab = 'operadores';
+  const savedCfgPrefs = global.CTI_SHELL_HELPERS?.loadLocalUiPrefs?.() || {};
+  let activeConfigTab = CONFIG_TABS.some((t) => t.id === savedCfgPrefs.activeConfigTab) ? savedCfgPrefs.activeConfigTab : 'oficina';
+  let activeEquipeSubTab = ['operadores', 'rede', 'badges'].includes(savedCfgPrefs.activeEquipeSubTab) ? savedCfgPrefs.activeEquipeSubTab : 'operadores';
   let activeBackupOpts = { advOpen: false, advTab: 'cofre' };
 
   const PERFIL_LABELS = { GESTAO: 'Gestão', BALCAO: 'Balcão' };
@@ -42,6 +43,7 @@
     if (!target) return false;
     activeConfigTab = target.tab;
     if (target.sub) activeEquipeSubTab = target.sub;
+    global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeConfigTab, activeEquipeSubTab });
     if (target.tab === 'backup') {
       activeBackupOpts = {
         advOpen: Boolean(target.advOpen),
@@ -464,6 +466,7 @@
     for (const btn of bodyEl.querySelectorAll('[data-equipe-sub]')) {
       btn.addEventListener('click', () => {
         activeEquipeSubTab = btn.getAttribute('data-equipe-sub') || 'operadores';
+        global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeEquipeSubTab });
         for (const item of bodyEl.querySelectorAll('[data-equipe-sub]')) {
           item.classList.toggle('is-active', item.getAttribute('data-equipe-sub') === activeEquipeSubTab);
         }
@@ -509,6 +512,7 @@
         const nextTab = btn.getAttribute('data-cfg-tab');
         if (!nextTab) return;
         activeConfigTab = nextTab;
+        global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeConfigTab });
         for (const item of tabBtns) {
           item.classList.toggle('is-active', item.getAttribute('data-cfg-tab') === nextTab);
         }

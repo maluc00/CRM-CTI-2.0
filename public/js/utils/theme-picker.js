@@ -65,11 +65,43 @@
     const densityInp = container.querySelector('#cfg-density');
     const accentInp = container.querySelector('#cfg-accent');
     const focusChk = container.querySelector('#cfg-focus');
+    let saveTimer = null;
 
-    const applyLive = () => {
+    const persistAppearance = (patch) => {
+      global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({
+        theme_mode: patch.theme_mode,
+        accent_color: patch.accent_color,
+        focus_mode: patch.focus_mode,
+        ui_custom_theme: patch.ui_custom_theme,
+        compact_tables: patch.ui_custom_theme.density === 'compact'
+      });
+      const st = global.CTI_STATE?.state;
+      const canGestao = st?.operator?.perfil === 'GESTAO' || Boolean(st?.gestaoElevated);
+      if (canGestao && global.CTI_API?.put) {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(async () => {
+          try {
+            const res = await global.CTI_API.put('/api/system/settings', {
+              theme_mode: patch.theme_mode,
+              accent_color: patch.accent_color,
+              focus_mode: patch.focus_mode,
+              ui_custom_theme: patch.ui_custom_theme,
+              switches: { ...(st.settings?.switches || baseSettings.switches || {}), compact_tables: patch.ui_custom_theme.density === 'compact' }
+            });
+            if (res?.settings) global.CTI_STATE.setState({ settings: res.settings });
+          } catch (err) {
+            global.CTI_UI?.Toast?.show?.(err.message || 'Falha ao salvar tema no servidor.', 'warning', 3200);
+          }
+        }, 180);
+      }
+    };
+
+    const applyLive = (persist = true) => {
       if (!themeInp || !accentInp) return;
       const density = densityInp?.value === 'compact' ? 'compact' : 'comfortable';
       const radius = radiusInp?.value || 'balanced';
+      const accentHex = (accentInp.value || '').toUpperCase();
+      const preset = (theme.ACCENT_PRESETS || []).find((p) => p.hex.toUpperCase() === accentHex);
       const info = theme.computeLuminance(accentInp.value);
       const yiqVal = container.querySelector('#yiq-val');
       const badge = container.querySelector('#yiq-preview');
@@ -82,14 +114,19 @@
       for (const dot of container.querySelectorAll('[data-accent-pick]')) {
         dot.classList.toggle('is-active', dot.getAttribute('data-accent-pick').toUpperCase() === info.hex.toUpperCase());
       }
-      theme.applyThemeSettings({
-        ...baseSettings,
+      const uiCustom = { radius, density, accent_preset: preset ? preset.id : 'custom' };
+      const patch = {
         theme_mode: themeInp.value,
         focus_mode: Boolean(focusChk?.checked),
         accent_color: info.hex,
-        ui_custom_theme: { radius, density },
+        ui_custom_theme: uiCustom
+      };
+      theme.applyThemeSettings({
+        ...baseSettings,
+        ...patch,
         switches: { ...(baseSettings.switches || {}), compact_tables: density === 'compact' }
       });
+      if (persist) persistAppearance(patch);
     };
 
     for (const card of container.querySelectorAll('[data-theme-pick]')) {

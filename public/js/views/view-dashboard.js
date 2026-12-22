@@ -7,7 +7,8 @@
     RISCO: 'Risco'
   };
 
-  let activeDashTab = 'fila';
+  const savedDashPrefs = global.CTI_SHELL_HELPERS?.loadLocalUiPrefs?.() || {};
+  let activeDashTab = savedDashPrefs.activeDashTab === 'fechamento' ? 'fechamento' : 'fila';
   let queueFilter = '';
   let queuePage = 1;
   let queuePageSize = 10;
@@ -272,6 +273,7 @@
         const nextSub = subTabBtn.getAttribute('data-dash-subtab') || 'fila';
         if (nextSub !== activeDashTab) {
           activeDashTab = nextSub;
+          global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeDashTab });
           renderDashboardView(container, ctx);
         }
         return;
