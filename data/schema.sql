@@ -516,43 +516,29 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS trg_catalogo_no_physical_delete
 BEFORE DELETE ON catalogo_itens
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em catalogo_itens.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em catalogo_itens.'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_os_no_physical_delete
 BEFORE DELETE ON ordens_servico
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 ou status = CANCELADA em ordens_servico.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 ou status = CANCELADA em ordens_servico.'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_caixa_sessoes_no_physical_delete
 BEFORE DELETE ON caixa_sessoes
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Sessoes de caixa nao podem ser excluidas.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Sessoes de caixa nao podem ser excluidas.'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_estoque_mov_no_physical_delete
 BEFORE DELETE ON estoque_movimentacoes
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Movimentacoes de estoque sao imutaveis.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Movimentacoes de estoque sao imutaveis.'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_operadores_no_physical_delete
 BEFORE DELETE ON operadores
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em operadores.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em operadores.'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_contas_pagar_no_physical_delete
 BEFORE DELETE ON contas_pagar
-BEGIN
-  SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em contas_pagar.');
-END;
+BEGIN SELECT RAISE(ABORT, 'SOFT_DELETE_OBRIGATORIO: Utilize UPDATE ativo = 0 em contas_pagar.'); END;
 
--- ============================================================================
 -- INDICES COMPLEMENTARES DE PERFORMANCE E TRAVA DE CAIXA UNICO (v1.1.0)
--- ============================================================================
 CREATE INDEX IF NOT EXISTS idx_os_fotos_os_ativo ON os_fotos(os_id, ativo);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_caixa_sessao_unica_aberta ON caixa_sessoes(status) WHERE status = 'ABERTO';
 CREATE INDEX IF NOT EXISTS idx_ledger_origem_estorno ON caixa_ledger(ledger_origem_estorno_id);
@@ -563,15 +549,45 @@ CREATE INDEX IF NOT EXISTS idx_wpp_fila_os ON whatsapp_fila_logs(os_id, ativo);
 CREATE INDEX IF NOT EXISTS idx_wpp_fila_cliente ON whatsapp_fila_logs(cliente_id, ativo, criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_bom_insumo ON ficha_tecnica_bom(insumo_id, ativo);
 
--- 22. Fotos do Catalogo (Servicos, Produtos e Insumos - WebP em data/media/catalogo/)
+-- 22. Fotos do Catalogo (WebP em data/media/catalogo/)
 CREATE TABLE IF NOT EXISTS catalogo_fotos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item_id INTEGER NOT NULL REFERENCES catalogo_itens(id),
-  caminho_arquivo TEXT NOT NULL,
-  tamanho_bytes INTEGER NOT NULL DEFAULT 0,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL REFERENCES catalogo_itens(id),
+  caminho_arquivo TEXT NOT NULL, tamanho_bytes INTEGER NOT NULL DEFAULT 0,
   eh_ativa INTEGER NOT NULL DEFAULT 0 CHECK (eh_ativa IN (0, 1)),
   criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
 );
-
 CREATE INDEX IF NOT EXISTS idx_catalogo_fotos_item ON catalogo_fotos(item_id, ativo, eh_ativa);
+
+-- 23. Snapshots de Indicadores (Ciclo 3)
+CREATE TABLE IF NOT EXISTS indicadores_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  periodo_tipo TEXT NOT NULL CHECK (periodo_tipo IN ('week', 'fortnight', 'month', 'year')),
+  periodo_ref TEXT NOT NULL, dominio TEXT NOT NULL DEFAULT 'TODOS',
+  metricas_json TEXT NOT NULL DEFAULT '{}',
+  calculado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  UNIQUE(periodo_tipo, periodo_ref, dominio)
+);
+
+-- 24. Insights Gerados (Ciclo 3)
+CREATE TABLE IF NOT EXISTS insights_gerados (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_regra TEXT NOT NULL,
+  severidade TEXT NOT NULL DEFAULT 'info' CHECK (severidade IN ('info', 'atencao', 'oportunidade')),
+  modulo_alvo TEXT NOT NULL DEFAULT 'GERAL', periodo_ref TEXT NOT NULL, dominio TEXT NOT NULL DEFAULT 'TODOS',
+  titulo TEXT NOT NULL, resumo TEXT NOT NULL, evidencia_json TEXT NOT NULL DEFAULT '{}',
+  acao_sugerida TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'lido', 'dispensado')),
+  criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  UNIQUE(codigo_regra, periodo_ref, dominio)
+);
+CREATE INDEX IF NOT EXISTS idx_insights_status_modulo ON insights_gerados(status, modulo_alvo, periodo_ref DESC);
+
+-- 25. Historico e Cache de Conversas com IA (Ciclo 3)
+CREATE TABLE IF NOT EXISTS ia_conversas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, contexto_modulo TEXT NOT NULL DEFAULT 'GERAL',
+  pergunta TEXT NOT NULL, resposta TEXT NOT NULL, context_hash TEXT NOT NULL DEFAULT '',
+  provedor TEXT NOT NULL DEFAULT '', modelo TEXT NOT NULL DEFAULT '', operador_id INTEGER,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_ia_conversas_hash ON ia_conversas(context_hash, criado_em DESC);

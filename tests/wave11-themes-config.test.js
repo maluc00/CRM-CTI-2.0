@@ -59,7 +59,7 @@ test('Onda 11 - Migracao 1.10.0, 5 temas curados, personalizacao de cantos/densi
   assert.equal((await gestor.req('POST', '/api/auth/setup', { nome: 'Gestor 11', login: 'gestor11', senha: 'pass-wave11', gestao_pin: '4321' })).status, 201);
 
   const verRow = server.db.prepare("SELECT valor FROM configuracoes WHERE chave = 'schema_version'").get();
-  assert.equal(verRow.valor, '1.10.0');
+  assert.equal(verRow.valor, '1.11.0');
 
   const themes = ['warm-atelier', 'titanium-dark', 'crisp-studio', 'midnight-slate', 'forest-craft'];
   for (const themeId of themes) {

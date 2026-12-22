@@ -329,6 +329,50 @@ const MIGRATIONS = [
         END;
       `);
     }
+  },
+  {
+    version: '1.11.0',
+    description: 'Banco de indicadores_snapshots, insights_gerados e ia_conversas (Ciclo 3)',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS indicadores_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        periodo_tipo TEXT NOT NULL CHECK (periodo_tipo IN ('week', 'fortnight', 'month', 'year')),
+        periodo_ref TEXT NOT NULL,
+        dominio TEXT NOT NULL DEFAULT 'TODOS',
+        metricas_json TEXT NOT NULL DEFAULT '{}',
+        calculado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE(periodo_tipo, periodo_ref, dominio)
+      );`,
+      `CREATE TABLE IF NOT EXISTS insights_gerados (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo_regra TEXT NOT NULL,
+        severidade TEXT NOT NULL DEFAULT 'info' CHECK (severidade IN ('info', 'atencao', 'oportunidade')),
+        modulo_alvo TEXT NOT NULL DEFAULT 'GERAL',
+        periodo_ref TEXT NOT NULL,
+        dominio TEXT NOT NULL DEFAULT 'TODOS',
+        titulo TEXT NOT NULL,
+        resumo TEXT NOT NULL,
+        evidencia_json TEXT NOT NULL DEFAULT '{}',
+        acao_sugerida TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'lido', 'dispensado')),
+        criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE(codigo_regra, periodo_ref, dominio)
+      );`,
+      'CREATE INDEX IF NOT EXISTS idx_insights_status_modulo ON insights_gerados(status, modulo_alvo, periodo_ref DESC);',
+      `CREATE TABLE IF NOT EXISTS ia_conversas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        contexto_modulo TEXT NOT NULL DEFAULT 'GERAL',
+        pergunta TEXT NOT NULL,
+        resposta TEXT NOT NULL,
+        context_hash TEXT NOT NULL DEFAULT '',
+        provedor TEXT NOT NULL DEFAULT '',
+        modelo TEXT NOT NULL DEFAULT '',
+        operador_id INTEGER,
+        criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );`,
+      'CREATE INDEX IF NOT EXISTS idx_ia_conversas_hash ON ia_conversas(context_hash, criado_em DESC);'
+    ]
   }
 ];
 

@@ -95,7 +95,7 @@ test('Fase 1 - Schema, triggers imutaveis, auth, PIN Gestao, LAN, idempotencia e
 
   // 1. Banco, 27 tabelas, integrity_check, modo padrao OPTICAL_ONLY e triggers
   const tables = listUserTables(server.db);
-  assert.equal(tables.length, 27, `Esperava 27 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+  assert.equal(tables.length, 30, `Esperava 30 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
   const integrity = server.db.pragma('integrity_check');
   assert.equal(String(Object.values(integrity[0])[0]).toLowerCase(), 'ok');
@@ -230,7 +230,7 @@ test('Fase 1 - Schema, triggers imutaveis, auth, PIN Gestao, LAN, idempotencia e
   const raioxAllowed = await balcaoClient.request('GET', '/api/system/diagnostico/raiox');
   assert.equal(raioxAllowed.status, 200);
   assert.equal(raioxAllowed.json.status, 'OK');
-  assert.equal(raioxAllowed.json.table_count, 27);
+  assert.equal(raioxAllowed.json.table_count, 30);
 
   // 6. Rotacao de PIN de Gestao e configuracao LAN / QR SVG
   const rotatePin = await adminClient.request('PUT', '/api/auth/gestao-pin', { pin: '8765' });

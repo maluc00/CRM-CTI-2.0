@@ -318,6 +318,8 @@
         <div><span class="form-hint">Despesas Fixas</span><strong class="mono">${fmtMoney(ind.despesas_fixas)}</strong></div>
       </section>
 
+      <div id="cls-insights-mount"></div>
+
       ${renderPeriodTablesHtml(data, escapeHtml)}
       ${renderPaymentsTableHtml(data.meios_pagamento, escapeHtml)}
       ${renderRankingHtml(data.ranking_servicos, escapeHtml)}
@@ -332,6 +334,13 @@
       const data = await global.CTI_API.get(`/api/closing/summary?${buildQueryParams().toString()}`);
       if (!uiState.ref && data?.periodo?.ref) uiState.ref = data.periodo.ref;
       container.innerHTML = `<div class="auth-form" style="gap:14px;">${renderSummaryHtml(data)}</div>`;
+      global.CTI_INSIGHTS_STRIP?.renderInto(container.querySelector('#cls-insights-mount'), {
+        modulo: 'FECHAMENTO',
+        period: uiState.period,
+        ref: data?.periodo?.ref || uiState.ref,
+        dominio: uiState.dominio,
+        maxItems: 2
+      });
 
       for (const btn of container.querySelectorAll('[data-cls-period]')) {
         btn.addEventListener('click', () => {
