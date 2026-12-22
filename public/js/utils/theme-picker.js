@@ -9,6 +9,7 @@
     const curRadius = ['sharp', 'balanced', 'round'].includes(custom.radius) ? custom.radius : 'balanced';
     const curDensity = custom.density === 'compact' || settings.switches?.compact_tables ? 'compact' : 'comfortable';
     const yiqInfo = theme.computeLuminance(settings.accent_color || '#0F766E');
+    const localOnly = Boolean(global.CTI_SHELL_HELPERS?.loadLocalUiPrefs?.().localOnlyTheme);
 
     return `
       <input type="hidden" id="cfg-theme" value="${escapeHtml(curTheme)}" />
@@ -53,6 +54,10 @@
               <button type="button" class="segmented-btn ${curDensity === 'compact' ? 'is-active' : ''}" data-density-pick="compact">Compacta</button>
             </div>
           </div>
+          <label class="list-card-top" style="cursor:pointer; font-size:11.5px;">
+            <span class="form-hint">Salvar aparência só neste aparelho</span>
+            <input type="checkbox" id="cfg-theme-local-only" ${localOnly ? 'checked' : ''} />
+          </label>
         </div>
       </details>
     `;
@@ -68,8 +73,13 @@
     let saveTimer = null;
 
     const persistAppearance = (patch) => {
+      const localOnlyChk = container.querySelector('#cfg-theme-local-only');
+      const localOnly = Boolean(localOnlyChk?.checked);
+      const isDark = theme.isDarkTheme(patch.theme_mode);
       global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({
+        localOnlyTheme: localOnly,
         theme_mode: patch.theme_mode,
+        ...(isDark ? { lastDarkTheme: patch.theme_mode } : { lastLightTheme: patch.theme_mode }),
         accent_color: patch.accent_color,
         focus_mode: patch.focus_mode,
         ui_custom_theme: patch.ui_custom_theme,
@@ -77,7 +87,7 @@
       });
       const st = global.CTI_STATE?.state;
       const canGestao = st?.operator?.perfil === 'GESTAO' || Boolean(st?.gestaoElevated);
-      if (canGestao && global.CTI_API?.put) {
+      if (!localOnly && canGestao && global.CTI_API?.put) {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
           try {
@@ -163,6 +173,7 @@
     }
     accentInp?.addEventListener('input', applyLive);
     focusChk?.addEventListener('change', applyLive);
+    container.querySelector('#cfg-theme-local-only')?.addEventListener('change', applyLive);
   }
 
   function readCustomTheme(container) {

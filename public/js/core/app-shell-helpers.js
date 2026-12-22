@@ -313,13 +313,16 @@
       else if (btn.id === 'btn-user-shortcuts' || btn.id === 'btn-sidebar-shortcuts') { closeUserMenu(); global.CTI_KEYBOARD?.openShortcutsGuideModal?.(state.currentRoute); }
       else if (btn.id === 'btn-user-logout') { closeUserMenu(); handlers.doLogout(); }
       else if (btn.id === 'btn-brand-theme') {
-        const isDark = global.CTI_THEME?.isDarkTheme(s.theme_mode);
-        const nextTheme = isDark ? 'warm-atelier' : 'titanium-dark';
+        const curIsDark = global.CTI_THEME?.isDarkTheme(s.theme_mode);
+        const prefs = loadLocalUiPrefs();
+        const favLight = prefs.lastLightTheme && !global.CTI_THEME?.isDarkTheme(prefs.lastLightTheme) ? prefs.lastLightTheme : 'warm-atelier';
+        const favDark = prefs.lastDarkTheme && global.CTI_THEME?.isDarkTheme(prefs.lastDarkTheme) ? prefs.lastDarkTheme : 'titanium-dark';
+        const nextTheme = curIsDark ? favLight : favDark;
         const nextSettings = { ...s, theme_mode: nextTheme };
-        saveLocalUiPrefs({ theme_mode: nextTheme });
+        saveLocalUiPrefs({ theme_mode: nextTheme, ...(curIsDark ? { lastDarkTheme: s.theme_mode } : { lastLightTheme: s.theme_mode }) });
         global.CTI_THEME.applyThemeSettings(nextSettings);
         setState({ settings: nextSettings }, { reason: 'theme' });
-        if (state.operator?.perfil === 'GESTAO' || state.gestaoElevated) {
+        if (!prefs.localOnlyTheme && (state.operator?.perfil === 'GESTAO' || state.gestaoElevated)) {
           try { await global.CTI_API.put('/api/system/settings', { theme_mode: nextTheme }); } catch (_err) {}
         }
       }

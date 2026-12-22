@@ -211,6 +211,7 @@
         </div>
       `,
       footerHtml: `
+        <button type="button" class="btn" id="btn-comp-png">Pré-visualizar PNG</button>
         <button type="button" class="btn" data-comp-cancel>Cancelar</button>
         <button type="button" class="btn btn-accent" data-comp-save>Salvar Composição</button>
       `,
@@ -335,6 +336,55 @@
         for (const inp of win.querySelectorAll('[id^="comp-c-"]')) {
           inp.addEventListener('input', refreshPreview);
         }
+
+        win.querySelector('#btn-comp-png')?.addEventListener('click', async () => {
+          if (!global.CTI_RECEIPT_IMAGE?.renderReceiptCanvas) {
+            Toast.show('Gerador de PNG indisponível.', 'warning');
+            return;
+          }
+          readContact();
+          const srcOrder = previewSource === 'real' && latestRealOrder ? latestRealOrder : SAMPLE_ORDER;
+          const prof = profiles[activeKey];
+          const fakePayload = {
+            brand_name: brandName,
+            brand_slogan: brandSlogan,
+            header_title: prof.header_title || 'Comprovante Digital de Atendimento',
+            thanks_note: prof.thanks_note || '',
+            footer_note: prof.footer_note || '',
+            company_contact: contact,
+            profile: prof,
+            codigo_os: srcOrder.codigo_os || 'OS-EXEMPLO',
+            criado_em_br: srcOrder.criado_em || '',
+            status: srcOrder.estagio_operacional || srcOrder.status || '',
+            cliente_nome: srcOrder.cliente_nome || '',
+            cliente_telefone: srcOrder.cliente_telefone || '',
+            marca_modelo: srcOrder.marca_modelo || '',
+            material_peca: srcOrder.material_peca || '',
+            medida_aro_ponte_haste: srcOrder.medida_aro_ponte_haste || '',
+            itens: srcOrder.itens || [],
+            subtotal: srcOrder.subtotal || srcOrder.valor_total || 0,
+            desconto_efetivo: srcOrder.desconto_valor || 0,
+            valor_total: srcOrder.valor_total || 0,
+            valor_pago: srcOrder.valor_pago || 0,
+            saldo_devedor: srcOrder.saldo_devedor || 0,
+            pix_key: prof.show_pix && Number(srcOrder.saldo_devedor || 0) > 0.009 ? pixKey : '',
+            has_lens_risk: Array.isArray(srcOrder.estado_lentes) && srcOrder.estado_lentes.length > 0,
+            estado_lentes: srcOrder.estado_lentes || []
+          };
+          try {
+            const rendered = await global.CTI_RECEIPT_IMAGE.renderReceiptCanvas(fakePayload);
+            ModalManager.open({
+              size: 'md',
+              title: 'Prévia do Cartão PNG (WhatsApp)',
+              subtitle: 'Simulação ao vivo com as opções atuais (antes de salvar)',
+              bodyHtml: `<div style="display:flex; justify-content:center; padding:6px; background:#F3F0EA; border-radius:10px;"><img src="${rendered.dataUrl}" alt="Prévia PNG" style="max-width:360px; width:100%; height:auto; border-radius:8px;" /></div>`,
+              footerHtml: '<button type="button" class="btn btn-accent" data-png-prev-close>Voltar ao Editor</button>',
+              onMount: (pw, pctrl) => pw.querySelector('[data-png-prev-close]').addEventListener('click', () => pctrl.close())
+            });
+          } catch (err) {
+            Toast.show(err.message || 'Erro ao gerar prévia PNG.', 'danger');
+          }
+        });
 
         win.querySelector('[data-comp-cancel]').addEventListener('click', () => ModalManager.closeTop());
         saveBtn.addEventListener('click', async () => {

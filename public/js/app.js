@@ -422,7 +422,7 @@
       const defaultCompact = global.innerWidth >= 768 && global.innerWidth <= 1280;
       const canGestao = status.operator?.perfil === 'GESTAO' || Boolean(status.gestao_elevated);
       const localPrefs = global.CTI_SHELL_HELPERS.loadLocalUiPrefs();
-      const effectiveSettings = !canGestao
+      const effectiveSettings = (!canGestao || localPrefs.localOnlyTheme)
         ? {
           ...(status.settings || {}),
           theme_mode: localPrefs.theme_mode || status.settings?.theme_mode,
