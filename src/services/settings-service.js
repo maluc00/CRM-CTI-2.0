@@ -16,7 +16,7 @@ const VALID_OPERATION_MODES = new Set(['OPTICAL_ONLY', 'CUTLERY_ONLY', 'HYBRID']
 const VALID_THEMES = new Set(['warm-atelier', 'titanium-dark', 'crisp-studio', 'midnight-slate', 'forest-craft']);
 const VALID_RADII = new Set(['sharp', 'balanced', 'round']);
 const VALID_DENSITIES = new Set(['comfortable', 'compact']);
-const PRIVATE_CONFIG_KEYS = new Set(['gestao_pin_hash', 'lan_pin_hash', 'lan_pin_sealed', 'backup_vault_config_json']);
+const PRIVATE_CONFIG_KEYS = new Set(['gestao_pin_hash', 'lan_pin_hash', 'lan_pin_sealed', 'backup_vault_config_json', 'ai_provider_config_json']);
 
 function normalizeCustomTheme(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};

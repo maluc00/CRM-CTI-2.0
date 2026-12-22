@@ -152,7 +152,7 @@ function createAppServer(options = {}) {
   app.use('/api', createPrinterRouter({ db, getPort }));
   app.use('/api', createCashRouter({ db, dataDir, syncHub }));
   app.use('/api', createCatalogRouter({ db, syncHub, dataDir }));
-  app.use('/api', createBiRouter({ db, rootDir: __dirname, syncHub }));
+  app.use('/api', createBiRouter({ db, rootDir: __dirname, dataDir, syncHub }));
   app.use('/api', createWhatsappRouter({ db, syncHub }));
   app.use('/api', createSimRouter({ db, dataDir, syncHub }));
 

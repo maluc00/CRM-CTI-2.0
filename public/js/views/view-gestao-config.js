@@ -244,36 +244,13 @@
               </div>
 
               <div class="card card-pad auth-form">
-                <h3 class="modal-title" style="font-size:15px;">Parceiros & IA Local (Offline)</h3>
+                <h3 class="modal-title" style="font-size:15px;">Parceiros & Assistente de IA</h3>
                 <div class="list-card-top">
                   <div><strong>Modo Parceiros & Comissões</strong><p class="form-hint">Ativa o menu de repasses por técnico parceiro.</p></div>
                   <label class="switch"><input type="checkbox" id="cfg-partners" ${s.partners_mode_enabled ? 'checked' : ''} /><span class="switch-track"></span></label>
                 </div>
-                <div class="list-card-top">
-                  <div><strong>Plug-in IA Local (Ollama / LM Studio)</strong><p class="form-hint">100% offline. Envia apenas totais anonimizados.</p></div>
-                  <label class="switch"><input type="checkbox" id="cfg-ai-enabled" ${aiCfg.enabled ? 'checked' : ''} /><span class="switch-track"></span></label>
-                </div>
-                <div class="grid-2">
-                  <div class="form-group">
-                    <label class="form-label" for="cfg-ai-prov">Provedor</label>
-                    <select id="cfg-ai-prov" class="form-select">
-                      <option value="ollama" ${aiCfg.provider !== 'openai_compatible' ? 'selected' : ''}>Ollama</option>
-                      <option value="openai_compatible" ${aiCfg.provider === 'openai_compatible' ? 'selected' : ''}>LM Studio / OpenAI</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label" for="cfg-ai-url">Endpoint</label>
-                    <input id="cfg-ai-url" class="form-control mono" type="text" value="${escapeHtml(aiCfg.endpoint || 'http://localhost:11434')}" />
-                  </div>
-                </div>
-                <div class="form-group">
-                  <div class="list-card-top">
-                    <label class="form-label" for="cfg-ai-model">Modelo Instalado</label>
-                    <button type="button" class="chip-btn" id="btn-ai-detect">Detectar</button>
-                  </div>
-                  <input id="cfg-ai-model" class="form-control mono" type="text" placeholder="Ex: llama3.2, qwen2.5" value="${escapeHtml(aiCfg.model || '')}" />
-                  <span id="ai-detect-status" class="form-hint"></span>
-                </div>
+                <hr style="border:none; border-top:1px solid var(--border-subtle); margin:2px 0;" />
+                <div id="ai-gateway-settings-slot"></div>
               </div>
             </div>
           </details>
@@ -286,6 +263,7 @@
       `;
 
       global.CTI_THEME_PICKER?.bind(container, s);
+      global.CTI_AI_SETTINGS_CARD?.mount(container.querySelector('#ai-gateway-settings-slot'));
 
       container.querySelector('#btn-printer-blocks')?.addEventListener('click', () => {
         if (global.CTI_PRINT_COMPOSER) {
@@ -380,12 +358,6 @@
             accent_color: container.querySelector('#cfg-accent').value,
             ui_custom_theme: customTheme,
             switches: { ...sw, compact_tables: customTheme.density === 'compact' },
-            ia_local_config: {
-              enabled: container.querySelector('#cfg-ai-enabled').checked,
-              provider: container.querySelector('#cfg-ai-prov').value,
-              endpoint: container.querySelector('#cfg-ai-url').value.trim() || 'http://localhost:11434',
-              model: container.querySelector('#cfg-ai-model').value.trim()
-            },
             printer_config: {
               ...printer,
               paper_width: container.querySelector('#cfg-paper').value,

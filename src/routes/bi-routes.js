@@ -16,6 +16,7 @@ const {
 const { getBiAnnualSummary } = require('../services/bi-annual-summary-service');
 const { getClosingSummary, generateClosingPdfBuffer } = require('../services/closing-summary-service');
 const { refreshInsights, listInsights, setInsightStatus } = require('../services/insights-engine-service');
+const { getAiConfig, saveAiConfig, buildAnonymizedContext, askAiAssistant, listAiHistory } = require('../services/ai-provider-service');
 const {
   getBiDashboard,
   simulatePriceAdjustment,
@@ -48,7 +49,7 @@ function actorFromReq(req) {
   };
 }
 
-function createBiRouter({ db, rootDir, syncHub }) {
+function createBiRouter({ db, rootDir, dataDir, syncHub }) {
   const router = express.Router();
 
   router.get('/dashboard/pulse', requireOperator, (req, res, next) => {
@@ -294,6 +295,40 @@ function createBiRouter({ db, rootDir, syncHub }) {
   router.post('/ai-local/analyze', requireGestao, async (req, res, next) => {
     try {
       res.json(await analyzeWithLocalAi(db, req.body || {}, actorFromReq(req)));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/ai/config', requireGestao, (_req, res) => {
+    res.json({ config: getAiConfig(db) });
+  });
+
+  router.put('/ai/config', requireGestao, (req, res, next) => {
+    try {
+      const config = saveAiConfig(db, dataDir, req.body || {}, actorFromReq(req));
+      res.json({ ok: true, config });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/ai/context-preview', requireGestao, (req, res, next) => {
+    try {
+      const context = buildAnonymizedContext(db, { modulo: req.query?.modulo || 'GERAL', query: req.query || {} });
+      res.json({ context });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/ai/history', requireGestao, (req, res) => {
+    res.json(listAiHistory(db, req.query?.limit || 20));
+  });
+
+  router.post('/ai/ask', requireGestao, async (req, res, next) => {
+    try {
+      res.json(await askAiAssistant(db, dataDir, req.body || {}, actorFromReq(req)));
     } catch (err) {
       next(err);
     }
