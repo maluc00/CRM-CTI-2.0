@@ -16,6 +16,7 @@
   const GUIDE_SECTIONS = {
     global: [
       ['Ctrl+K', 'Comando rápido e busca global'],
+      ['Alt+A / Ctrl+Shift+I', 'Assistente IA de Gestão (Modo Gestão)'],
       ['/', 'Focar campo de busca da tela atual'],
       ['? ou F1', 'Abrir este guia rápido de atalhos'],
       ['G → A / B / C / X / W', 'Ir para Atendimento, Bancada, Clientes, Caixa ou WhatsApp'],
@@ -131,6 +132,17 @@
     if (ev.key === 'F1') {
       ev.preventDefault();
       if (!hasModal) openShortcutsGuideModal(state.currentRoute);
+      return true;
+    }
+
+    if (
+      state.activeMode === 'GESTAO'
+      && !hasModal
+      && ((ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === 'a')
+        || (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'i'))
+    ) {
+      ev.preventDefault();
+      global.CTI_AI_ASSISTANT?.open({ modulo: state.currentRoute });
       return true;
     }
 

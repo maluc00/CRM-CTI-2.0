@@ -281,6 +281,9 @@
               <option value="CUTELARIA" ${uiState.dominio === 'CUTELARIA' ? 'selected' : ''}>Cutelaria</option>
             </select>
           ` : ''}
+          <button type="button" class="btn btn-sm" id="btn-cls-ai" title="Abrir Assistente IA com este fechamento">
+            <span class="icon">${icon('bolt')}</span><span>Resumir em 3 pontos</span>
+          </button>
           <button type="button" class="btn btn-accent btn-sm" id="btn-cls-pdf">
             <span class="icon">${icon('download')}</span><span>Exportar PDF</span>
           </button>
@@ -360,6 +363,13 @@
       container.querySelector('#cls-dom-select')?.addEventListener('change', (ev) => {
         uiState.dominio = ev.target.value || 'ALL';
         renderClosingSummary(container);
+      });
+      container.querySelector('#btn-cls-ai')?.addEventListener('click', () => {
+        global.CTI_AI_ASSISTANT?.open({
+          modulo: 'FECHAMENTO',
+          query: { mode: uiState.period === 'year' ? 'YEAR' : 'CUSTOM', start: data?.periodo?.start, end: data?.periodo?.end, year: data?.periodo?.year, dominio: uiState.dominio },
+          autoAsk: 'Resuma este fechamento em 3 pontos objetivos: o que melhorou, o que pesou no custo e 1 ação prática.'
+        });
       });
       container.querySelector('#btn-cls-pdf')?.addEventListener('click', () => {
         const url = `/api/closing/export/pdf?${buildQueryParams().toString()}`;

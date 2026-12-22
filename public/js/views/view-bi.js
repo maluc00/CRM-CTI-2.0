@@ -214,6 +214,10 @@
   }
 
   function openLocalAiModal() {
+    if (global.CTI_AI_ASSISTANT) {
+      global.CTI_AI_ASSISTANT.open({ modulo: 'BI', query: buildQueryObj() });
+      return;
+    }
     const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     ModalManager.open({
       size: 'md',

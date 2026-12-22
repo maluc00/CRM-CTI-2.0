@@ -334,6 +334,7 @@
       ...nav.all.map((n) => ({ id: `nav:${n.id}`, label: n.label, hint: 'Ir para tela', icon: n.icon, shortcut: n.shortcut })),
       ...wppCmds,
       ...gestaoCfgCmds,
+      ...(state.activeMode === 'GESTAO' ? [{ id: 'act:ai', label: 'Assistente IA de Gestão', hint: 'Resumo, margem e alavancas (sem PII)', icon: 'bolt', shortcut: 'Alt+A', keywords: 'ia gemini openai assistente resumo analise margem' }] : []),
       { id: 'act:nova-os', label: 'Nova Ordem de Serviço', hint: 'Atendimento rápido', icon: 'plus', shortcut: 'F4' },
       { id: 'act:mode', label: 'Alternar Modo Balcão / Gestão', hint: 'Revelação progressiva', icon: 'lock', shortcut: '' },
       { id: 'act:focus', label: 'Alternar Modo Foco', hint: 'Baixa distração / OLED', icon: 'eye', shortcut: 'F8' },
@@ -421,6 +422,7 @@
         if (cmd.id.startsWith('nav:')) return navigate(cmd.id.slice(4));
         if (cmd.id === 'act:nova-os') return global.CTI_MODAL_CHECKIN.open({ onCreated: refreshShell });
         if (cmd.id === 'act:pdv') return openPdvModal({ tab: 'pendencias' });
+        if (cmd.id === 'act:ai') return global.CTI_AI_ASSISTANT?.open({ modulo: state.currentRoute });
         if (cmd.id === 'act:mode') return toggleBalcaoGestaoMode();
         if (cmd.id === 'act:focus') return toggleFocusShortcut();
         if (cmd.id === 'act:qr') return openLanQrModal();
