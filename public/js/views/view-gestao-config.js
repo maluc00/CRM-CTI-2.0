@@ -296,20 +296,7 @@
               <label class="form-label" for="cfg-pix-key">Chave PIX (CPF, CNPJ, E-mail, Celular ou EVP)</label>
               <input id="cfg-pix-key" class="form-control mono" type="text" placeholder="Ex: 11999999999 ou chave aleatória" value="${escapeHtml(s.pix_key || '')}" />
             </div>
-            <div class="grid-2">
-              <div class="form-group">
-                <label class="form-label" for="cfg-fee-deb">Taxa Débito (%)</label>
-                <input id="cfg-fee-deb" class="form-control mono" type="text" inputmode="decimal" placeholder="1,49" autocomplete="off" value="${fmtPctInput(fees.debito_pct ?? 1.49)}" />
-              </div>
-              <div class="form-group">
-                <label class="form-label" for="cfg-fee-cred1">Crédito 1x (%)</label>
-                <input id="cfg-fee-cred1" class="form-control mono" type="text" inputmode="decimal" placeholder="3,19" autocomplete="off" value="${fmtPctInput(fees.credito_1x_pct ?? 3.19)}" />
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="cfg-fee-credp">Crédito Parcelado (%)</label>
-              <input id="cfg-fee-credp" class="form-control mono" type="text" inputmode="decimal" placeholder="4,99" autocomplete="off" value="${fmtPctInput(fees.credito_parcelado_pct ?? 4.99)}" />
-            </div>
+            ${global.CTI_CARD_FEES ? global.CTI_CARD_FEES.renderHtml(fees) : ''}
           </section>
 
           <section class="card card-pad auth-form">
@@ -453,12 +440,14 @@
             accent_color: container.querySelector('#cfg-accent').value,
             switches: sw,
             pix_key: container.querySelector('#cfg-pix-key').value.trim(),
-            card_fees: {
-              ...fees,
-              debito_pct: clampPct(container.querySelector('#cfg-fee-deb').value),
-              credito_1x_pct: clampPct(container.querySelector('#cfg-fee-cred1').value),
-              credito_parcelado_pct: clampPct(container.querySelector('#cfg-fee-credp').value)
-            },
+            card_fees: global.CTI_CARD_FEES
+              ? global.CTI_CARD_FEES.readValues(container, fees)
+              : {
+                ...fees,
+                debito_pct: clampPct(container.querySelector('#cfg-fee-deb')?.value),
+                credito_1x_pct: clampPct(container.querySelector('#cfg-fee-cred1')?.value),
+                credito_parcelado_pct: clampPct(container.querySelector('#cfg-fee-credp')?.value)
+              },
             ia_local_config: {
               enabled: container.querySelector('#cfg-ai-enabled').checked,
               provider: container.querySelector('#cfg-ai-prov').value,

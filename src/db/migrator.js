@@ -6,7 +6,7 @@
 
 const { canonicalKey, accentScore } = require('../utils/text-canonical');
 
-const CURRENT_SCHEMA_VERSION = '1.8.0';
+const CURRENT_SCHEMA_VERSION = '1.9.0';
 
 const STANDARD_CATALOG_ITEMS_V14 = [
   ['OPT-SRV-PLAQUETAS-RB', 'SERVICO', 'OPTICA', 'Troca de Par de Plaquetas Ray-Ban', 'Plaquetas Ray-Ban', 50, 4, 'PAR', 90, 20, 92, 'INS-OPT-PLAQUETA'],
@@ -279,6 +279,16 @@ const MIGRATIONS = [
       }
       if (!cols.has('oculta_fila_status')) {
         db.exec("ALTER TABLE ordens_servico ADD COLUMN oculta_fila_status TEXT NOT NULL DEFAULT '';");
+      }
+    }
+  },
+  {
+    version: '1.9.0',
+    description: 'Coluna parcelas (1..12) no caixa_ledger para motor central de taxas',
+    up: (db) => {
+      const cols = getTableColumnNames(db, 'caixa_ledger');
+      if (!cols.has('parcelas')) {
+        db.exec('ALTER TABLE caixa_ledger ADD COLUMN parcelas INTEGER NOT NULL DEFAULT 1 CHECK (parcelas BETWEEN 1 AND 12);');
       }
     }
   }

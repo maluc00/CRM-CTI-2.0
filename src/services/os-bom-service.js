@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { getFeeRatePct, computePaymentFee } = require('../utils/payment-fees');
 const { ValidationError, getFullSettings } = require('./settings-service');
 
 const VALID_PAY_METHODS = new Set(['ESPECIE', 'PIX', 'CARTAO_DEBITO', 'CARTAO_CREDITO', 'CORTESIA']);
@@ -202,12 +203,8 @@ function reverseOrderBomAndProducts(db, osId, codigoOs, motivo, actor = {}) {
   return { skipped: false, reversedCount };
 }
 
-function computeCardFeeRate(fees, meio, parcelado) {
-  if (meio === 'CARTAO_DEBITO') return Number(fees.debito_pct || 0);
-  if (meio === 'CARTAO_CREDITO') {
-    return parcelado ? Number(fees.credito_parcelado_pct || 0) : Number(fees.credito_1x_pct || 0);
-  }
-  return 0;
+function computeCardFeeRate(fees, meio, parcelado, parcelas) {
+  return getFeeRatePct(fees, { meio_pagamento: meio, parcelado, parcelas });
 }
 
 function recordOrderPayments(db, { osId, codigoOs, dominio, payments = [], ehCortesia = 0, paCount = 0, serviceUnitsCount = 0, taxaEntrega = 0, actor = {} }) {
@@ -220,8 +217,8 @@ function recordOrderPayments(db, { osId, codigoOs, dominio, payments = [], ehCor
   const insertLedger = db.prepare(
     `INSERT INTO caixa_ledger (
       caixa_sessao_id, os_id, operador_id, tipo_movimento, categoria_dre,
-      dominio, meio_pagamento, valor_bruto, taxa_aplicada, valor_liquido, descricao
-    ) VALUES (?, ?, ?, 'ENTRADA_OS', ?, ?, ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?)`
+      dominio, meio_pagamento, valor_bruto, parcelas, taxa_aplicada, valor_liquido, descricao
+    ) VALUES (?, ?, ?, 'ENTRADA_OS', ?, ?, ?, ROUND(?, 2), ?, ROUND(?, 2), ROUND(?, 2), ?)`
   );
 
   const ledgerIds = [];
@@ -237,7 +234,6 @@ function recordOrderPayments(db, { osId, codigoOs, dominio, payments = [], ehCor
     const meio = String(pay.meio_pagamento || 'ESPECIE').toUpperCase();
     if (!VALID_PAY_METHODS.has(meio)) throw new ValidationError(`Meio de pagamento invalido: ${meio}`);
 
-    const pct = computeCardFeeRate(fees, meio, Boolean(pay.parcelado));
     let changeNote = '';
     if (meio === 'ESPECIE' && Number(pay.troco || 0) > 0) {
       changeNote = ` [Rec: ${roundMoney(pay.valor_recebido || valorBruto).toFixed(2)} | Troco: ${roundMoney(pay.troco).toFixed(2)}]`;
@@ -256,16 +252,21 @@ function recordOrderPayments(db, { osId, codigoOs, dominio, payments = [], ehCor
     }
 
     for (const sp of splits) {
-      const taxa = roundMoney(sp.val * (pct / 100));
-      const liq = roundMoney(sp.val - taxa);
-      const info = insertLedger.run(sessao.id, osId, actor.id || null, sp.cat, dominio || 'OPTICA', meio, sp.val, taxa, liq, sp.label);
+      const calc = computePaymentFee(fees, {
+        meio_pagamento: meio,
+        parcelado: Boolean(pay.parcelado),
+        parcelas: pay.parcelas,
+        valor_bruto: sp.val
+      });
+      const parcNote = meio === 'CARTAO_CREDITO' && calc.parcelas > 1 ? ` (${calc.parcelas}x)` : '';
+      const info = insertLedger.run(sessao.id, osId, actor.id || null, sp.cat, dominio || 'OPTICA', meio, calc.valor_bruto, calc.parcelas, calc.taxa_aplicada, calc.valor_liquido, `${sp.label}${parcNote}`);
       ledgerIds.push(Number(info.lastInsertRowid));
 
-      if (meio === 'ESPECIE') sumEspecie = roundMoney(sumEspecie + sp.val);
-      else if (meio === 'PIX') sumPix = roundMoney(sumPix + sp.val);
+      if (meio === 'ESPECIE') sumEspecie = roundMoney(sumEspecie + calc.valor_bruto);
+      else if (meio === 'PIX') sumPix = roundMoney(sumPix + calc.valor_bruto);
       else if (meio === 'CARTAO_DEBITO' || meio === 'CARTAO_CREDITO') {
-        sumCartaoBruto = roundMoney(sumCartaoBruto + sp.val);
-        sumCartaoLiquido = roundMoney(sumCartaoLiquido + liq);
+        sumCartaoBruto = roundMoney(sumCartaoBruto + calc.valor_bruto);
+        sumCartaoLiquido = roundMoney(sumCartaoLiquido + calc.valor_liquido);
       }
     }
   }
@@ -298,8 +299,8 @@ function reverseOrderLedgerOnCancel(db, osId, codigoOs, motivo, actor = {}) {
     `INSERT INTO caixa_ledger (
       caixa_sessao_id, os_id, operador_id, ledger_origem_estorno_id,
       tipo_movimento, categoria_dre, dominio, meio_pagamento,
-      valor_bruto, taxa_aplicada, valor_liquido, descricao, justificativa_estorno
-    ) VALUES (?, ?, ?, ?, 'ESTORNO', ?, ?, ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?, ?)`
+      valor_bruto, parcelas, taxa_aplicada, valor_liquido, descricao, justificativa_estorno
+    ) VALUES (?, ?, ?, ?, 'ESTORNO', ?, ?, ?, ROUND(?, 2), ?, ROUND(?, 2), ROUND(?, 2), ?, ?)`
   );
 
   let estornoEspecie = 0;
@@ -313,6 +314,7 @@ function reverseOrderLedgerOnCancel(db, osId, codigoOs, motivo, actor = {}) {
       row.dominio,
       row.meio_pagamento,
       -Math.abs(row.valor_bruto),
+      Number(row.parcelas || 1),
       -Math.abs(row.taxa_aplicada),
       -Math.abs(row.valor_liquido),
       `Estorno ${codigoOs} (#${row.id})`,

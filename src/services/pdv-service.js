@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { computePaymentFee, resolveInstallmentCount } = require('../utils/payment-fees');
 const { logAudit } = require('./audit-service');
 const { ValidationError, getFullSettings } = require('./settings-service');
 const { ensureWalkInClient } = require('./clients-service');
@@ -11,7 +12,6 @@ const {
   roundQty,
   applyStockChange,
   deductServiceBom,
-  computeCardFeeRate,
   ensureOpenCashSession,
   deductOrderBomAndProducts,
   recordOrderPayments
@@ -98,10 +98,12 @@ function validateAndNormalizePayments(rawPayments, expectedCap, requireExact = f
     const recebido = meio === 'ESPECIE' ? Math.max(val, rawRecebido) : val;
     const troco = meio === 'ESPECIE' && recebido > val ? roundMoney(recebido - val) : 0;
 
+    const parcelas = resolveInstallmentCount({ meio_pagamento: meio, parcelas: raw.parcelas, parcelado: raw.parcelado });
     applied.push({
       meio_pagamento: meio,
       valor: val,
-      parcelado: Boolean(raw.parcelado),
+      parcelado: parcelas > 1,
+      parcelas,
       valor_recebido: troco > 0 ? recebido : undefined,
       troco
     });
@@ -330,8 +332,8 @@ function recordDirectPdvSale(db, payload = {}, actor = {}) {
     const insertLedger = db.prepare(
       `INSERT INTO caixa_ledger (
         caixa_sessao_id, os_id, operador_id, tipo_movimento, categoria_dre,
-        dominio, meio_pagamento, valor_bruto, taxa_aplicada, valor_liquido, descricao
-      ) VALUES (?, NULL, ?, 'VENDA_PDV', 'RECEITA_PDV', ?, ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?)`
+        dominio, meio_pagamento, valor_bruto, parcelas, taxa_aplicada, valor_liquido, descricao
+      ) VALUES (?, NULL, ?, 'VENDA_PDV', 'RECEITA_PDV', ?, ?, ROUND(?, 2), ?, ROUND(?, 2), ROUND(?, 2), ?)`
     );
 
     const summaryLabel = items.slice(0, 2).map((i) => `${i.quantidade}x ${i.descricao}`).join(', ');
@@ -342,19 +344,23 @@ function recordDirectPdvSale(db, payload = {}, actor = {}) {
 
     if (total > 0) {
       for (const pay of applied) {
-        const pct = computeCardFeeRate(fees, pay.meio_pagamento, pay.parcelado);
-        const taxa = roundMoney(pay.valor * (pct / 100));
-        const liq = roundMoney(pay.valor - taxa);
+        const calc = computePaymentFee(fees, {
+          meio_pagamento: pay.meio_pagamento,
+          parcelado: pay.parcelado,
+          parcelas: pay.parcelas,
+          valor_bruto: pay.valor
+        });
         const trocoNote = pay.troco > 0 ? ` [Rec: ${pay.valor_recebido.toFixed(2)} | Troco: ${pay.troco.toFixed(2)}]` : '';
-        const desc = `Venda PDV (${clienteNome}): ${summaryLabel}${trocoNote}`.slice(0, 220);
-        const info = insertLedger.run(sessao.id, actor.id || null, dominantDomain, pay.meio_pagamento, pay.valor, taxa, liq, desc);
+        const parcNote = pay.meio_pagamento === 'CARTAO_CREDITO' && calc.parcelas > 1 ? ` (${calc.parcelas}x)` : '';
+        const desc = `Venda PDV (${clienteNome}): ${summaryLabel}${parcNote}${trocoNote}`.slice(0, 220);
+        const info = insertLedger.run(sessao.id, actor.id || null, dominantDomain, pay.meio_pagamento, calc.valor_bruto, calc.parcelas, calc.taxa_aplicada, calc.valor_liquido, desc);
         ledgerIds.push(Number(info.lastInsertRowid));
 
-        if (pay.meio_pagamento === 'ESPECIE') sumEsp = roundMoney(sumEsp + pay.valor);
-        else if (pay.meio_pagamento === 'PIX') sumPix = roundMoney(sumPix + pay.valor);
+        if (pay.meio_pagamento === 'ESPECIE') sumEsp = roundMoney(sumEsp + calc.valor_bruto);
+        else if (pay.meio_pagamento === 'PIX') sumPix = roundMoney(sumPix + calc.valor_bruto);
         else if (pay.meio_pagamento === 'CARTAO_DEBITO' || pay.meio_pagamento === 'CARTAO_CREDITO') {
-          sumCardBruto = roundMoney(sumCardBruto + pay.valor);
-          sumCardLiq = roundMoney(sumCardLiq + liq);
+          sumCardBruto = roundMoney(sumCardBruto + calc.valor_bruto);
+          sumCardLiq = roundMoney(sumCardLiq + calc.valor_liquido);
         }
       }
     }

@@ -368,6 +368,7 @@ CREATE TABLE IF NOT EXISTS caixa_ledger (
     'ESPECIE', 'PIX', 'CARTAO_DEBITO', 'CARTAO_CREDITO', 'CORTESIA'
   )),
   valor_bruto REAL NOT NULL,
+  parcelas INTEGER NOT NULL DEFAULT 1 CHECK (parcelas BETWEEN 1 AND 12),
   taxa_aplicada REAL NOT NULL DEFAULT 0.00,
   valor_liquido REAL NOT NULL,
   descricao TEXT NOT NULL,

@@ -227,9 +227,9 @@ test('Fase 0.5 - Chave canonica anti-duplicidade (com/sem acento) em atributos, 
   });
   assert.equal(setup.status, 201);
 
-  // 1. Migracao 1.8.0 aplicada, tabela oficial sugerida carregada e zero duplicatas canonicas
+  // 1. Migracao 1.9.0 aplicada, tabela oficial sugerida carregada e zero duplicatas canonicas
   const schemaVerRow = server.db.prepare("SELECT valor FROM configuracoes WHERE chave = 'schema_version'").get();
-  assert.equal(schemaVerRow.valor, '1.8.0');
+  assert.equal(schemaVerRow.valor, '1.9.0');
   const raybanPlaq = server.db.prepare("SELECT preco_venda FROM catalogo_itens WHERE codigo_sku = 'OPT-SRV-PLAQUETAS-RB'").get();
   assert.equal(raybanPlaq.preco_venda, 50);
   const staleks = server.db.prepare("SELECT preco_venda FROM catalogo_itens WHERE codigo_sku = 'CUT-SRV-STALEKS'").get();

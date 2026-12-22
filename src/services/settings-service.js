@@ -1,6 +1,7 @@
 'use strict';
 
 const { computeLuminance, sanitizeSvg } = require('../utils/money');
+const { normalizeCardFees } = require('../utils/payment-fees');
 const { logAudit } = require('./audit-service');
 
 class ValidationError extends Error {
@@ -62,7 +63,7 @@ function getFullSettings(db) {
     lan_pin_enabled: map.lan_pin_enabled !== '0',
     printer_config: parseJsonSafe(map.printer_config_json, {}),
     ia_local_config: parseJsonSafe(map.ia_local_config_json, { enabled: false }),
-    card_fees: parseJsonSafe(map.card_fees_json, {}),
+    card_fees: normalizeCardFees(parseJsonSafe(map.card_fees_json, {})),
     company_contact: parseJsonSafe(map.company_contact_json, {}),
     fixed_costs: parseJsonSafe(map.fixed_costs_json, {}),
     monthly_goals: parseJsonSafe(map.monthly_goals_json, {}),
@@ -137,7 +138,9 @@ function updateSettings(db, patch = {}, actor = {}) {
   for (const [field, dbKey] of jsonFields) {
     if (patch[field] !== undefined && typeof patch[field] === 'object' && patch[field] !== null) {
       if (!PRIVATE_CONFIG_KEYS.has(dbKey)) {
-        const valueToSave = { ...patch[field] };
+        const valueToSave = field === 'card_fees'
+          ? normalizeCardFees(patch[field])
+          : { ...patch[field] };
         if (field === 'printer_config') {
           delete valueToSave.open_drawer;
         }

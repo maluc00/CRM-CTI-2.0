@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { initDatabase } = require('../db/database');
 const { roundMoney } = require('../utils/money');
+const { computePaymentFee } = require('../utils/payment-fees');
 const { ensureBadgesSeeded } = require('./client-badges-service');
 const {
   FIRST_NAMES, LAST_NAMES, BRANDS_OPT, BRANDS_CUT, MATERIALS_OPT, MATERIALS_CUT,
@@ -203,8 +204,8 @@ function generateProceduralData(demoDb, params, fallbackOpId) {
        VALUES (?, ?, ?, 'SERVICO', ?, 1, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2))`
     );
     const insLedger = demoDb.prepare(
-      `INSERT INTO caixa_ledger (caixa_sessao_id, os_id, operador_id, tipo_movimento, categoria_dre, dominio, meio_pagamento, valor_bruto, taxa_aplicada, valor_liquido, descricao, data_competencia, criado_em)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ROUND(?, 2), ROUND(?, 2), ROUND(?, 2), ?, ?, ?)`
+      `INSERT INTO caixa_ledger (caixa_sessao_id, os_id, operador_id, tipo_movimento, categoria_dre, dominio, meio_pagamento, valor_bruto, parcelas, taxa_aplicada, valor_liquido, descricao, data_competencia, criado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ROUND(?, 2), ?, ROUND(?, 2), ROUND(?, 2), ?, ?, ?)`
     );
     const insPayable = demoDb.prepare(
       `INSERT INTO contas_pagar (descricao, categoria, valor, data_vencimento, recorrente_mensal, status, pago_em, ledger_id, operador_id, ativo)
@@ -226,7 +227,7 @@ function generateProceduralData(demoDb, params, fallbackOpId) {
     let osSeq = 0; let totalOs = 0; let totalReworks = 0; let totalLedger = 0; let totalPayables = 0; let totalSessions = 0;
     const monthsVisited = new Set();
     const payMethods = ['PIX', 'PIX', 'PIX', 'ESPECIE', 'ESPECIE', 'CARTAO_DEBITO', 'CARTAO_CREDITO'];
-    const feeMap = { PIX: 0, ESPECIE: 0, CARTAO_DEBITO: 0.015, CARTAO_CREDITO: 0.035 };
+    const simFees = { pix_pct: 0, debito_pct: 1.5, credito_1x_pct: 3.5, credito_parcelado_pct: 5.5 };
 
     for (let cur = new Date(startDt); cur <= finalDt && totalOs < MAX_ORDERS_CAP; cur.setUTCDate(cur.getUTCDate() + 1)) {
       const wd = cur.getUTCDay();
@@ -286,9 +287,11 @@ function generateProceduralData(demoDb, params, fallbackOpId) {
 
         if (paidVal > 0) {
           const meio = pick(payMethods);
-          const fee = roundMoney(paidVal * feeMap[meio]);
-          const liq = roundMoney(paidVal - fee);
-          insLedger.run(sessId, osId, fallbackOpId, 'ENTRADA_OS', 'RECEITA_OS', dom, meio, paidVal, fee, liq, `PGTO ${code}`, iso, `${iso} 17:30:00`);
+          const parcelas = meio === 'CARTAO_CREDITO' && rng() < 0.45 ? pick([2, 3, 4, 6]) : 1;
+          const calc = computePaymentFee(simFees, { meio_pagamento: meio, parcelas, valor_bruto: paidVal });
+          const fee = calc.taxa_aplicada;
+          const liq = calc.valor_liquido;
+          insLedger.run(sessId, osId, fallbackOpId, 'ENTRADA_OS', 'RECEITA_OS', dom, meio, paidVal, calc.parcelas, fee, liq, `PGTO ${code}`, iso, `${iso} 17:30:00`);
           totalLedger += 1;
           dayPa += 1;
           if (meio === 'ESPECIE') entEsp += paidVal;
@@ -332,7 +335,7 @@ function generateProceduralData(demoDb, params, fallbackOpId) {
           const isPaid = !isCurrentMonth || (params.incluir_alertas ? bt.day <= today.getDate() - 3 : venc <= todayIso);
           let ledgerId = null;
           if (isPaid) {
-            ledgerId = Number(insLedger.run(sessId, null, fallbackOpId, 'DESPESA_FIXA', bt.cat, 'GERAL', 'PIX', val, 0, val, bt.desc, venc, `${venc} 12:00:00`).lastInsertRowid);
+            ledgerId = Number(insLedger.run(sessId, null, fallbackOpId, 'DESPESA_FIXA', bt.cat, 'GERAL', 'PIX', val, 1, 0, val, bt.desc, venc, `${venc} 12:00:00`).lastInsertRowid);
             totalLedger += 1;
           }
           insPayable.run(bt.desc, bt.cat, val, venc, isPaid ? 'PAGO' : 'PENDENTE', isPaid ? `${venc} 12:00:00` : null, ledgerId, fallbackOpId);

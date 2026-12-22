@@ -13,7 +13,7 @@
   ];
 
   function makeSplitRow(meio = 'PIX', valor = 0) {
-    return { meio, valor: Math.max(0, roundMoney(valor)), parcelado: false, recebido: 0 };
+    return { meio, valor: Math.max(0, roundMoney(valor)), parcelado: false, parcelas: 1, recebido: 0 };
   }
 
   function createState(initialAmount = 0) {
@@ -23,6 +23,7 @@
       payMethod: 'PIX',
       cashReceived: val,
       creditParcelado: false,
+      creditParcelas: 1,
       splits: [
         makeSplitRow('PIX', half),
         makeSplitRow('ESPECIE', Math.max(0, roundMoney(val - half)))
@@ -50,18 +51,22 @@
         .map((r) => {
           const v = roundMoney(r.valor);
           const rec = r.meio === 'ESPECIE' && roundMoney(r.recebido) > v ? roundMoney(r.recebido) : undefined;
+          const inst = r.meio === 'CARTAO_CREDITO' ? Math.max(1, Math.min(12, Number(r.parcelas || (r.parcelado ? 2 : 1)))) : 1;
           return {
             meio_pagamento: r.meio,
             valor: v,
-            parcelado: r.meio === 'CARTAO_CREDITO' ? Boolean(r.parcelado) : false,
+            parcelas: inst,
+            parcelado: inst > 1,
             valor_recebido: rec
           };
         });
     }
+    const inst = st.payMethod === 'CARTAO_CREDITO' ? Math.max(1, Math.min(12, Number(st.creditParcelas || (st.creditParcelado ? 2 : 1)))) : 1;
     return [{
       meio_pagamento: st.payMethod,
       valor: val,
-      parcelado: st.payMethod === 'CARTAO_CREDITO' ? st.creditParcelado : false,
+      parcelas: inst,
+      parcelado: inst > 1,
       valor_recebido: st.payMethod === 'ESPECIE' ? Math.max(val, roundMoney(st.cashReceived)) : undefined
     }];
   }
@@ -136,12 +141,25 @@
           </div>
         ` : ''}
 
-        ${st.payMethod === 'CARTAO_CREDITO' ? `
-          <div class="segmented">
-            <button type="button" class="segmented-btn ${!st.creditParcelado ? 'is-active' : ''}" data-parc="0">À vista (1x)</button>
-            <button type="button" class="segmented-btn ${st.creditParcelado ? 'is-active' : ''}" data-parc="1">Parcelado</button>
-          </div>
-        ` : ''}
+        ${st.payMethod === 'CARTAO_CREDITO' ? (() => {
+          const curP = Math.max(1, Math.min(12, Number(st.creditParcelas || 1)));
+          const rate = global.CTI_CARD_FEES ? global.CTI_CARD_FEES.estimateRatePct(global.CTI_STATE?.state?.settings?.card_fees, 'CARTAO_CREDITO', curP) : 0;
+          const liq = roundMoney(targetAmount * (1 - rate / 100));
+          return `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <label class="form-label" style="margin:0; display:inline-flex; align-items:center; gap:8px;">
+                <span>Parcelas</span>
+                <select id="pdv-credit-parcelas" class="form-select mono" style="width:118px; min-height:34px; padding:4px 8px;">
+                  ${Array.from({ length: 12 }, (_, i) => {
+                    const p = i + 1;
+                    return `<option value="${p}" ${curP === p ? 'selected' : ''}>${p === 1 ? '1x (à vista)' : `${p}x`}</option>`;
+                  }).join('')}
+                </select>
+              </label>
+              <span class="form-hint mono">Taxa ${rate.toFixed(2).replace('.', ',')}% · Líquido ~${formatMoney(liq)}</span>
+            </div>
+          `;
+        })() : ''}
 
         ${st.payMethod === 'SPLIT' ? `
           <div class="card card-pad" style="padding:10px; gap:8px; display:flex; flex-direction:column;">
@@ -152,7 +170,13 @@
                 </select>
                 <input class="form-control mono" style="width:110px;" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" data-split-val="${idx}" value="${escapeHtml(fmtInp(row.valor))}" />
                 ${row.meio === 'CARTAO_CREDITO' ? `
-                  <button type="button" class="chip-btn ${row.parcelado ? 'is-active' : ''}" data-split-parc="${idx}">${row.parcelado ? 'Parc.' : '1x'}</button>
+                  <select class="form-select mono" style="width:76px; min-height:34px; padding:4px 6px;" data-split-parc-sel="${idx}" aria-label="Parcelas">
+                    ${Array.from({ length: 12 }, (_, i) => {
+                      const p = i + 1;
+                      const rp = Number(row.parcelas || (row.parcelado ? 2 : 1));
+                      return `<option value="${p}" ${rp === p ? 'selected' : ''}>${p}x</option>`;
+                    }).join('')}
+                  </select>
                 ` : ''}
                 ${row.meio === 'ESPECIE' ? `
                   <input class="form-control mono" style="width:105px;" type="text" inputmode="decimal" data-mask="money" placeholder="Receb. R$" data-split-rec="${idx}" value="${escapeHtml(fmtInp(row.recebido))}" />
@@ -291,7 +315,20 @@
         const ctx = mount._pwCtx;
         if (!ctx || !ev.target) return;
         const t = ev.target;
-        if (t.hasAttribute('data-split-meio')) {
+        if (t.id === 'pdv-credit-parcelas') {
+          const p = Math.max(1, Math.min(12, Number(t.value || 1)));
+          ctx.st.creditParcelas = p;
+          ctx.st.creditParcelado = p > 1;
+          ctx.rerender();
+        } else if (t.hasAttribute('data-split-parc-sel')) {
+          const idx = Number(t.getAttribute('data-split-parc-sel'));
+          const p = Math.max(1, Math.min(12, Number(t.value || 1)));
+          if (ctx.st.splits[idx]) {
+            ctx.st.splits[idx].parcelas = p;
+            ctx.st.splits[idx].parcelado = p > 1;
+          }
+          ctx.rerender();
+        } else if (t.hasAttribute('data-split-meio')) {
           const idx = Number(t.getAttribute('data-split-meio'));
           if (ctx.st.splits[idx]) ctx.st.splits[idx].meio = t.value;
           ctx.rerender();
