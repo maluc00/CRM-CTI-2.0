@@ -1,28 +1,13 @@
 (function attachDashboardView(global) {
   'use strict';
 
-  const REASON_META = {
-    URGENTE: { label: 'URGENTE', badge: 'badge-danger' },
-    GARANTIA: { label: 'GARANTIA', badge: 'badge-warn' },
-    PRONTO_SEM_AVISO: { label: 'PRONTO S/ AVISO', badge: 'badge-accent' },
-    AGUARDANDO_RETIRADA: { label: 'P/ RETIRADA', badge: 'badge-ok' },
-    AGUARDANDO_PECA: { label: 'EM PRODUÇÃO', badge: 'badge-warn' },
-    EM_ANDAMENTO: { label: 'OFICINA', badge: '' }
-  };
-
-  const STATUS_LABELS = {
-    FILA: 'Na Fila',
-    BANCADA: 'Em Produção',
-    AGUARDANDO_PECA: 'Em Produção',
-    PRONTO: 'Pronto'
-  };
-
   const SEMAFORO_LABELS = {
     CONFORTAVEL: 'Confortável',
     APERTO: 'Aperto',
     RISCO: 'Risco'
   };
 
+  let activeDashTab = 'fila';
   let queueFilter = '';
   let queuePage = 1;
   let queuePageSize = 10;
@@ -43,10 +28,6 @@
 
   function formatDateBr(iso) {
     return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '');
-  }
-
-  function canonicalText(v) {
-    return global.CTI_FMT ? global.CTI_FMT.canonicalKey(v) : String(v || '').toLowerCase();
   }
 
   function formatOpenAge(dias) {
@@ -202,7 +183,17 @@
       ? `<div style="margin-top:8px;">${global.CTI_PAGINATION.renderHtml({ page: qMeta.page, pageSize: qMeta.pageSize, total: qMeta.total })}</div>`
       : '';
 
+    const subTabsHtml = isGestao
+      ? `
+        <nav class="dash-subtabs" aria-label="Visões do atendimento">
+          <button type="button" class="settings-hub-tab ${activeDashTab === 'fila' ? 'is-active' : ''}" data-dash-subtab="fila">Fila do Dia</button>
+          <button type="button" class="settings-hub-tab ${activeDashTab === 'fechamento' ? 'is-active' : ''}" data-dash-subtab="fechamento">Fechamento & Resumo</button>
+        </nav>
+      `
+      : '';
+
     return `
+      ${subTabsHtml}
       <section class="dash-kpi-grid">
         <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa">
           <span class="eyebrow">Na Fila</span>
@@ -275,6 +266,16 @@
       const { container, ctx, reloadSilent } = getContext();
       const { Toast } = global.CTI_UI;
       const queue = lastDashboardData?.operational?.attention_queue || [];
+
+      const subTabBtn = ev.target.closest('[data-dash-subtab]');
+      if (subTabBtn) {
+        const nextSub = subTabBtn.getAttribute('data-dash-subtab') || 'fila';
+        if (nextSub !== activeDashTab) {
+          activeDashTab = nextSub;
+          renderDashboardView(container, ctx);
+        }
+        return;
+      }
 
       if (ev.target.closest('#dash-toggle-queue-panel')) {
         queueCollapsed = !queueCollapsed;
@@ -449,6 +450,31 @@
   async function renderDashboardView(container, ctx) {
     const { escapeHtml, Toast } = global.CTI_UI;
     const { state } = global.CTI_STATE;
+    const isGestao = state.activeMode === 'GESTAO';
+    if (!isGestao) activeDashTab = 'fila';
+
+    if (isGestao && activeDashTab === 'fechamento') {
+      if (ctx.silent && container.querySelector('#dash-closing-slot')) return;
+      container.innerHTML = `
+        <div id="dash-root" class="auth-form" style="gap:16px;">
+          <nav class="dash-subtabs" aria-label="Visões do atendimento">
+            <button type="button" class="settings-hub-tab" data-dash-subtab="fila">Fila do Dia</button>
+            <button type="button" class="settings-hub-tab is-active" data-dash-subtab="fechamento">Fechamento & Resumo</button>
+          </nav>
+          <div id="dash-closing-slot"></div>
+        </div>
+      `;
+      const dashRoot = container.querySelector('#dash-root');
+      dashRoot._dashCtx = { container, ctx, reloadSilent: () => renderDashboardView(container, { ...ctx, silent: true }) };
+      bindDashboardRoot(dashRoot, () => dashRoot._dashCtx);
+      const slot = container.querySelector('#dash-closing-slot');
+      if (global.CTI_VIEW_CLOSING_SUMMARY) {
+        return global.CTI_VIEW_CLOSING_SUMMARY.renderClosingSummary(slot);
+      }
+      slot.innerHTML = '<div class="card card-pad"><p class="form-error">Módulo de fechamento indisponível.</p></div>';
+      return;
+    }
+
     const dom = state.domainFilter && state.domainFilter !== 'ALL' ? state.domainFilter : 'ALL';
     const existingRoot = container.querySelector('#dash-root');
 
@@ -498,7 +524,7 @@
     const queue = lastDashboardData?.operational?.attention_queue || [];
     const k = key.toLowerCase();
     const dashRoot = document.getElementById('dash-root');
-    if (!dashRoot || queueCollapsed) return false;
+    if (!dashRoot || queueCollapsed || activeDashTab !== 'fila') return false;
     const meta = lastDashboardData?.operational?.queue_meta || {};
     const totalPages = Math.max(1, Math.ceil(Number(meta.total || 0) / Math.max(1, Number(meta.pageSize || 10))));
     if (k === '[' && queuePage > 1) { queuePage -= 1; selectedQueueIdx = 0; dashRoot._dashCtx?.reloadSilent?.(); return true; }

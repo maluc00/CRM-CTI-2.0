@@ -214,3 +214,45 @@
 @media (max-width: 1100px) {
   .bi-annual-layout { grid-template-columns: 1fr; }
 }
+
+/* Fechamento & Resumo (Atendimento - Modo Gestao) */
+.dash-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-muted);
+  border: 1px solid var(--border-subtle);
+  width: fit-content;
+}
+.closing-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.closing-period-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.closing-nav-group { display: flex; align-items: center; gap: 10px; }
+.closing-period-label { font-size: 13.5px; min-width: 150px; text-align: center; }
+.closing-mini-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.closing-mini-strip > div { display: flex; flex-direction: column; gap: 2px; }
+.closing-bar-cell { display: flex; align-items: center; gap: 10px; }
+.closing-bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  overflow: hidden;
+  min-width: 60px;
+}
+.closing-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-color);
+}

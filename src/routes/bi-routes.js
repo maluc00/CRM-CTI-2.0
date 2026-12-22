@@ -14,6 +14,7 @@ const {
   simulateProfitGoalReverse
 } = require('../services/bi-ops-quality-service');
 const { getBiAnnualSummary } = require('../services/bi-annual-summary-service');
+const { getClosingSummary, generateClosingPdfBuffer } = require('../services/closing-summary-service');
 const {
   getBiDashboard,
   simulatePriceAdjustment,
@@ -100,6 +101,26 @@ function createBiRouter({ db, rootDir, syncHub }) {
   router.get('/bi/annual-summary', requireGestao, (req, res, next) => {
     try {
       res.json(getBiAnnualSummary(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/closing/summary', requireGestao, (req, res, next) => {
+    try {
+      res.json(getClosingSummary(db, req.query || {}));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/closing/export/pdf', requireGestao, (req, res, next) => {
+    try {
+      const period = String(req.query?.period || 'month').toLowerCase();
+      const buf = generateClosingPdfBuffer(db, req.query || {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="fechamento-${period}.pdf"`);
+      res.send(buf);
     } catch (err) {
       next(err);
     }
