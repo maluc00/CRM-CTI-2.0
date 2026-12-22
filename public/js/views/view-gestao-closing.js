@@ -322,6 +322,28 @@
               comissoes_pagas: sai.comissoes_pagas,
               custo_nao_qualidade: sai.custo_nao_qualidade
             })}
+            ${(() => {
+              const payRows = (data.meios_pagamento?.list || []).filter((m) => m.bruto > 0 || m.taxas > 0 || m.qtd > 0);
+              if (!payRows.length) return '';
+              return `
+                <hr style="border:none; border-top:1px solid var(--border-subtle); margin:4px 0;" />
+                <strong style="font-size:12.5px;">Meios de Pagamento & Taxas</strong>
+                <div class="table-wrap"><table class="data-table">
+                  <thead><tr><th>Meio</th><th>Qtd</th><th>Bruto</th><th>Taxa</th><th>Líquido</th></tr></thead>
+                  <tbody>
+                    ${payRows.map((m) => `
+                      <tr>
+                        <td><strong>${escapeHtml(m.label)}</strong></td>
+                        <td class="mono">${m.qtd}</td>
+                        <td class="mono">${fmtMoney(m.bruto)}</td>
+                        <td class="mono">${m.taxas > 0 ? `- ${fmtMoney(m.taxas)}` : '—'}</td>
+                        <td class="mono"><strong>${fmtMoney(m.liquido)}</strong></td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table></div>
+              `;
+            })()}
           </section>
         </div>
 

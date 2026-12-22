@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { queryPaymentBreakdownForRange } = require('../utils/payment-breakdown');
 const { normalizeIsoDate } = require('../utils/phone');
 const { logAudit } = require('./audit-service');
 const { ValidationError } = require('./settings-service');
@@ -262,11 +263,14 @@ function getMonthlyClosingPreview(db, rawCompetencia) {
 
   const fechamentoSalvo = db.prepare('SELECT * FROM fechamentos_mensais WHERE competencia = ?').get(competencia) || null;
   const historico = db.prepare('SELECT * FROM fechamentos_mensais ORDER BY competencia DESC LIMIT 12').all();
+  const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+  const meiosPagamento = queryPaymentBreakdownForRange(db, `${competencia}-01`, `${competencia}-${String(lastDay).padStart(2, '0')}`);
 
   return {
     competencia,
     periodo_label: bi.periodo?.label || competencia,
     entradas: { receita_bruta: receitaBruta, receita_liquida: receitaLiquida, taxas_cartao: taxasCartao, pa: k.pa || 0, ticket_medio: k.ticket_medio_pa || 0 },
+    meios_pagamento: meiosPagamento,
     saidas: { custo_bom: custoBom, despesas_pagas: despesasPagas, despesas_pendentes: despesasPendentes, comissoes_pagas: comissoesPagas, custo_nao_qualidade: custoNaoQualidade, pagas_por_categoria: pagasRows, pendentes_lista: pendentesList },
     resultado: { lucro_liquido: lucroLiquido, margem_pct: margemPct, reserva_estoque_sugerida: restock.total_estimado, saldo_livre_prolabore: saldoLivreProlabore },
     alertas: { itens_repor: restock.items.length, equipamentos_alerta: equipPendentes.length },

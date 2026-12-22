@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney, formatBrl } = require('../utils/money');
+const { queryPaymentBreakdownForRange } = require('../utils/payment-breakdown');
 const { getFullSettings } = require('./settings-service');
 const {
   pad2,
@@ -229,11 +230,30 @@ function getClosingSummary(db, query = {}) {
     ? getBiAnnualSummary(db, { year: bounds.year, dominio: domCfg.filter })
     : null;
 
+  const prevBounds = resolveClosingBounds(db, { period: bounds.period, ref: bounds.prev_ref, year: bounds.period === 'year' ? bounds.year - 1 : undefined });
+  const prevBiQuery = bounds.period === 'year'
+    ? { mode: 'YEAR', year: prevBounds.year, dominio: domCfg.filter }
+    : { mode: 'CUSTOM', start: prevBounds.start, end: prevBounds.end, dominio: domCfg.filter };
+  const prevK = getBiDashboard(db, prevBiQuery).kpis || {};
+  const prevFaturado = roundMoney(prevK.receita_bruta || 0);
+  const prevLucro = roundMoney(prevK.lucro_liquido_real || 0);
+  const deltaFaturadoPct = prevFaturado > 0 ? roundMoney(((faturado - prevFaturado) / prevFaturado) * 100) : null;
+  const deltaLucroPct = Math.abs(prevLucro) > 0.009 ? roundMoney(((lucroLiquido - prevLucro) / Math.abs(prevLucro)) * 100) : null;
+  const meiosPagamento = queryPaymentBreakdownForRange(db, bounds.start, bounds.end, domCfg.ledgerDomains);
+
   return {
     operation_mode: settings.operation_mode,
     dominio: domCfg.filter,
     anos_disponiveis: dash.anos_disponiveis || [bounds.year],
     periodo: bounds,
+    comparativo_anterior: {
+      label: prevBounds.label,
+      faturado: prevFaturado,
+      lucro_liquido: prevLucro,
+      delta_faturado_pct: deltaFaturadoPct,
+      delta_lucro_pct: deltaLucroPct
+    },
+    meios_pagamento: meiosPagamento,
     indicadores: {
       faturado,
       custos,
@@ -325,7 +345,26 @@ function generateClosingPdfBuffer(db, query = {}) {
     }
   }
 
-  pdf.addSectionTitle('3. RANKING DE SERVICOS');
+  pdf.addSectionTitle('3. MEIOS DE PAGAMENTO E TAXAS');
+  pdf.addRowCols([
+    { x: 42, text: 'MODALIDADE', max: 20 }, { x: 186, text: 'QTD', max: 8 },
+    { x: 244, text: 'BRUTO', max: 16 }, { x: 344, text: 'TAXAS', max: 14 },
+    { x: 444, text: 'LIQUIDO', max: 16 }
+  ], 'F2', 7.8);
+  const activePay = (summary.meios_pagamento?.list || []).filter((m) => m.bruto > 0 || m.taxas > 0 || m.qtd > 0);
+  if (activePay.length === 0) {
+    pdf.addLine('Sem recebimentos registrados no periodo.', 'F1', 8.2, 12.5, 44);
+  } else {
+    for (const m of activePay) {
+      pdf.addRowCols([
+        { x: 42, text: m.label, max: 20 }, { x: 186, text: String(m.qtd), max: 8 },
+        { x: 244, text: formatBrl(m.bruto), max: 16 }, { x: 344, text: formatBrl(m.taxas), max: 14 },
+        { x: 444, text: formatBrl(m.liquido), max: 16 }
+      ], 'F1', 7.8);
+    }
+  }
+
+  pdf.addSectionTitle('4. RANKING DE SERVICOS');
   pdf.addRowCols([
     { x: 42, text: '#', max: 4 }, { x: 68, text: 'SERVICO', max: 32 },
     { x: 278, text: 'QTD', max: 8 }, { x: 332, text: 'VALOR TOTAL', max: 15 },

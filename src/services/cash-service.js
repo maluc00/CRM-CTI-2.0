@@ -1,6 +1,7 @@
 'use strict';
 
 const { roundMoney } = require('../utils/money');
+const { summarizePaymentBreakdown } = require('../utils/payment-breakdown');
 const { logAudit } = require('./audit-service');
 const { ValidationError } = require('./settings-service');
 const { ensureOpenCashSession } = require('./os-bom-service');
@@ -150,6 +151,7 @@ function computeSessionMoneyPath(db, session) {
   const pa = Number(session.pessoas_atendidas_pa || 0);
   const qnt = Number(session.quantidade_servicos_qnt || 0);
   const tmd = pa > 0 ? roundMoney(receitaBruta / pa) : 0;
+  const breakdown = summarizePaymentBreakdown(lancamentos);
 
   return {
     colunas: {
@@ -162,6 +164,7 @@ function computeSessionMoneyPath(db, session) {
       pix_app: {
         entradas_bruto: pixEntradas,
         saidas_pix: pixSaidas,
+        taxas_pix: breakdown.by_key.PIX.taxas,
         total_lancamentos: pixTotal,
         conciliados_count: pixConc,
         pendentes_count: pixPend
@@ -173,9 +176,16 @@ function computeSessionMoneyPath(db, session) {
         taxas_total: cardTaxas,
         liquido_total: cardLiq,
         conciliados_count: cardConc,
-        pendentes_count: cardPend
+        pendentes_count: cardPend,
+        breakdown: {
+          debito: breakdown.by_key.DEBITO,
+          credito_1x: breakdown.by_key.CREDITO_1X,
+          credito_2a5: breakdown.by_key.CREDITO_2A5,
+          credito_6mais: breakdown.by_key.CREDITO_6MAIS
+        }
       }
     },
+    meios_pagamento: breakdown.list,
     kpis: {
       receita_bruta_turno: receitaBruta,
       receita_liquida_turno: receitaLiq,

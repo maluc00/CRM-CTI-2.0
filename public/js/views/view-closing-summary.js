@@ -208,11 +208,49 @@
     `;
   }
 
+  function renderDeltaTag(val) {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '';
+    const n = Number(val);
+    const cls = n >= 0 ? 'bi-delta-pos' : 'bi-delta-neg';
+    const sign = n > 0 ? '+' : '';
+    return `<span class="mono ${cls}" style="font-size:11px; font-weight:600;">${sign}${n.toFixed(1).replace('.', ',')}% vs ant.</span>`;
+  }
+
+  function renderPaymentsTableHtml(meios, escapeHtml) {
+    const rows = (meios?.list || []).filter((m) => m.bruto > 0 || m.taxas > 0 || m.qtd > 0);
+    if (!rows.length) return '';
+    return `
+      <section class="card bi-card">
+        <div class="list-card-top" style="margin-bottom:8px;">
+          <strong>Meios de Pagamento & Taxas</strong>
+          <span class="form-hint mono">Total taxas: ${fmtMoney(meios.total_taxas || 0)}</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Modalidade</th><th>Qtd</th><th>Bruto</th><th>Taxas</th><th>Líquido</th></tr></thead>
+            <tbody>
+              ${rows.map((m) => `
+                <tr>
+                  <td><strong>${escapeHtml(m.label)}</strong></td>
+                  <td class="mono">${m.qtd}</td>
+                  <td class="mono">${fmtMoney(m.bruto)}</td>
+                  <td class="mono">${m.taxas > 0 ? `- ${fmtMoney(m.taxas)}` : '—'}</td>
+                  <td class="mono"><strong>${fmtMoney(m.liquido)}</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
   function renderSummaryHtml(data) {
     const { escapeHtml } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
     const p = data.periodo || {};
     const ind = data.indicadores || {};
+    const cmp = data.comparativo_anterior || {};
     const isHybrid = data.operation_mode === 'HYBRID';
     const periods = [
       { id: 'week', label: 'Semanal' },
@@ -253,7 +291,7 @@
         <article class="card kpi-card">
           <span class="eyebrow">Faturado</span>
           <strong class="kpi-value mono">${fmtMoney(ind.faturado)}</strong>
-          <span class="kpi-foot mono">${ind.pa || 0} atend. · ${ind.dt || 0} dia(s)</span>
+          <span class="kpi-foot mono">${ind.pa || 0} atend. · ${ind.dt || 0} dia(s) ${renderDeltaTag(cmp.delta_faturado_pct)}</span>
         </article>
         <article class="card kpi-card">
           <span class="eyebrow">Custos Totais</span>
@@ -263,7 +301,7 @@
         <article class="card kpi-card">
           <span class="eyebrow">Sobrou no Bolso</span>
           <strong class="kpi-value mono ${Number(ind.lucro_liquido || 0) >= 0 ? 'bi-delta-pos' : 'bi-delta-neg'}">${fmtMoney(ind.lucro_liquido)}</strong>
-          <span class="kpi-foot mono">Margem real: ${fmtPct(ind.margem_pct)}</span>
+          <span class="kpi-foot mono">Margem real: ${fmtPct(ind.margem_pct)} ${renderDeltaTag(cmp.delta_lucro_pct)}</span>
         </article>
         <article class="card kpi-card">
           <span class="eyebrow">Média Diária</span>
@@ -281,6 +319,7 @@
       </section>
 
       ${renderPeriodTablesHtml(data, escapeHtml)}
+      ${renderPaymentsTableHtml(data.meios_pagamento, escapeHtml)}
       ${renderRankingHtml(data.ranking_servicos, escapeHtml)}
     `;
   }

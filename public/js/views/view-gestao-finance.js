@@ -2,8 +2,17 @@
   'use strict';
 
   let payablesFilter = 'PENDENTE';
+  let payablesCategoryGroup = 'ALL';
   let costSubTab = 'contas';
   let commBase = 'BRUTO';
+
+  function matchCategoryGroup(categoria, group) {
+    if (group === 'ALL') return true;
+    const cat = String(categoria || '').toUpperCase();
+    if (group === 'FIXAS') return ['ALUGUEL_ESTRUTURA', 'CONTAS_CONSUMO', 'DESPESA_FIXA', 'IMPOSTOS', 'PROLABORE'].includes(cat);
+    if (group === 'FORNECEDOR') return ['FORNECEDOR', 'REPOSICAO_ESTOQUE'].includes(cat);
+    return !['ALUGUEL_ESTRUTURA', 'CONTAS_CONSUMO', 'DESPESA_FIXA', 'IMPOSTOS', 'PROLABORE', 'FORNECEDOR', 'REPOSICAO_ESTOQUE'].includes(cat);
+  }
 
   const SEMAFORO_LABELS = {
     CONFORTAVEL: 'Confortável',
@@ -200,7 +209,8 @@
 
     try {
       const res = await global.CTI_API.get(`/api/payables?status=${encodeURIComponent(payablesFilter)}`);
-      const contas = res.contas || [];
+      const allContas = res.contas || [];
+      const contas = allContas.filter((c) => matchCategoryGroup(c.categoria, payablesCategoryGroup));
       const proj = res.projecao || {};
       const semClass = proj.semaforo === 'RISCO' ? 'is-risco' : (proj.semaforo === 'APERTO' ? 'is-aperto' : 'is-confortavel');
 
@@ -215,15 +225,22 @@
           ${proj.vencidas_count > 0 ? `<span class="badge badge-danger mono">${proj.vencidas_count} vencida(s)</span>` : '<span class="badge badge-ok">Sem atrasos</span>'}
         </section>
 
-        <div class="module-tabs">
-          ${[
-            ['VENCIDAS', 'Vencidas'],
-            ['PENDENTE', 'Próximas (Em aberto)'],
-            ['PAGO', 'Pagas'],
-            ['ALL', 'Todas']
-          ].map(([k, lbl]) => `
-            <button type="button" class="module-tab-btn ${payablesFilter === k ? 'active' : ''}" data-cp-filter="${k}">${lbl}</button>
-          `).join('')}
+        <div class="list-card-top" style="flex-wrap:wrap; gap:8px;">
+          <div class="module-tabs" style="margin:0;">
+            ${[
+              ['VENCIDAS', 'Vencidas'],
+              ['PENDENTE', 'Próximas (Em aberto)'],
+              ['PAGO', 'Pagas'],
+              ['ALL', 'Todas']
+            ].map(([k, lbl]) => `
+              <button type="button" class="module-tab-btn ${payablesFilter === k ? 'active' : ''}" data-cp-filter="${k}">${lbl}</button>
+            `).join('')}
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            ${[['ALL', 'Todas'], ['FIXAS', 'Fixas'], ['FORNECEDOR', 'Fornecedor'], ['OUTROS', 'Outros']].map(([k, lbl]) => `
+              <button type="button" class="chip-btn ${payablesCategoryGroup === k ? 'is-active' : ''}" data-cp-cat="${k}">${lbl}</button>
+            `).join('')}
+          </div>
         </div>
 
         <section class="card">
@@ -283,6 +300,9 @@
       container.querySelector('#btn-new-payable')?.addEventListener('click', () => openNewPayableModal(reload));
       for (const b of container.querySelectorAll('[data-cp-filter]')) {
         b.addEventListener('click', () => { payablesFilter = b.getAttribute('data-cp-filter'); reload(); });
+      }
+      for (const b of container.querySelectorAll('[data-cp-cat]')) {
+        b.addEventListener('click', () => { payablesCategoryGroup = b.getAttribute('data-cp-cat') || 'ALL'; reload(); });
       }
       for (const b of container.querySelectorAll('[data-cp-pay]')) {
         b.addEventListener('click', () => {

@@ -156,6 +156,16 @@
               <span class="eyebrow">Maquininha (Líquido)</span>
               <strong class="cash-unified-cell-val mono">${formatMoney(cols.maquininha_cartao.liquido_total)}</strong>
               <span class="cash-unified-sub mono">Bruto ${formatMoney(cols.maquininha_cartao.bruto_total)} · Taxas -${formatMoney(cols.maquininha_cartao.taxas_total)}</span>
+              ${(() => {
+                const bk = cols.maquininha_cartao.breakdown || {};
+                const parts = [];
+                if (bk.debito?.bruto > 0) parts.push(`Déb ${formatMoney(bk.debito.bruto)} (-${formatMoney(bk.debito.taxas)})`);
+                if (bk.credito_1x?.bruto > 0) parts.push(`1x ${formatMoney(bk.credito_1x.bruto)} (-${formatMoney(bk.credito_1x.taxas)})`);
+                if (bk.credito_2a5?.bruto > 0) parts.push(`2-5x ${formatMoney(bk.credito_2a5.bruto)} (-${formatMoney(bk.credito_2a5.taxas)})`);
+                if (bk.credito_6mais?.bruto > 0) parts.push(`6x+ ${formatMoney(bk.credito_6mais.bruto)} (-${formatMoney(bk.credito_6mais.taxas)})`);
+                if (cols.pix_app?.taxas_pix > 0) parts.push(`PIX tx -${formatMoney(cols.pix_app.taxas_pix)}`);
+                return parts.length ? `<span class="cash-unified-sub mono">${parts.join(' · ')}</span>` : '';
+              })()}
             </div>
           </div>
         </section>

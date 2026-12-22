@@ -290,6 +290,7 @@
                   <span class="icon">${icon(configItem.icon)}</span>
                   <span class="nav-label">${escapeHtml(configItem.label)}</span>
                 </span>
+                ${isGestao && gestaoAlerts.weeklyReminder?.due ? '<span class="led led-amber" title="Backup completo pendente (+7 dias)" aria-label="Backup pendente"></span>' : ''}
               </button>
             ` : ''}
             ${global.CTI_SHELL_HELPERS.renderUserMenuHtml({
