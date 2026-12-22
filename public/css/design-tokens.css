@@ -131,6 +131,155 @@
   --toast-border: #323440;
 }
 
+/* Superficie 4: Crisp Studio (Branco Gelo Alto Contraste) */
+[data-theme="crisp-studio"] {
+  color-scheme: light;
+  --bg-canvas: #F4F6F8;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #FAFBFC;
+  --bg-muted: #E6EBF0;
+  --bg-input: #FFFFFF;
+  --border-subtle: #D5DCE4;
+  --border-strong: #AEB9C6;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-tertiary: #64748B;
+  --bezel-inset: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 20px -16px rgba(15, 23, 42, 0.14);
+  --shadow-modal: 0 24px 48px -16px rgba(15, 23, 42, 0.22);
+  --backdrop-rgba: rgba(15, 23, 42, 0.42);
+}
+[data-theme="crisp-studio"][data-focus="true"] {
+  --bg-canvas: #FFFFFF;
+  --bg-card: #F8FAFC;
+  --shadow-card: none;
+}
+
+/* Superficie 5: Midnight Slate (Azul-Marinho Escuro Suave) */
+[data-theme="midnight-slate"] {
+  color-scheme: dark;
+  --accent-color: #38BDF8;
+  --accent-contrast: #082F49;
+  --accent-ring: rgba(56, 189, 248, 0.24);
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --status-ok: #4ADE80;
+  --status-ok-soft: rgba(74, 222, 128, 0.14);
+  --status-ok-border: rgba(74, 222, 128, 0.40);
+  --status-warn: #FBBF24;
+  --status-warn-soft: rgba(251, 191, 36, 0.14);
+  --status-warn-border: rgba(251, 191, 36, 0.40);
+  --status-danger: #FB7185;
+  --status-danger-soft: rgba(251, 113, 133, 0.15);
+  --status-danger-border: rgba(251, 113, 133, 0.45);
+  --status-danger-contrast: #0F172A;
+  --status-info: #60A5FA;
+  --status-info-soft: rgba(96, 165, 250, 0.15);
+  --toast-bg: #1E293B;
+  --toast-text: #F1F5F9;
+  --toast-border: #334155;
+  --bg-canvas: #0B1220;
+  --bg-card: #121B2E;
+  --bg-elevated: #19253C;
+  --bg-muted: #1E2B44;
+  --bg-input: #0D1626;
+  --border-subtle: #25344E;
+  --border-strong: #394D70;
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+  --text-tertiary: #64748B;
+  --bezel-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-card: 0 2px 8px rgba(2, 6, 23, 0.45), 0 14px 28px -18px rgba(2, 6, 23, 0.72);
+  --shadow-modal: 0 28px 60px -16px rgba(2, 6, 23, 0.85);
+  --backdrop-rgba: rgba(2, 6, 23, 0.72);
+}
+[data-theme="midnight-slate"][data-focus="true"] {
+  --bg-canvas: #020617;
+  --bg-card: #0A101F;
+  --bg-elevated: #111A2E;
+  --shadow-card: none;
+}
+
+/* Superficie 6: Forest Craft (Verde-Ardosia Calmo) */
+[data-theme="forest-craft"] {
+  color-scheme: light;
+  --bg-canvas: #F1F5F2;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #F8FAF8;
+  --bg-muted: #E3EBE5;
+  --bg-input: #FFFFFF;
+  --border-subtle: #CFDAD2;
+  --border-strong: #AABCB0;
+  --text-primary: #1D2B24;
+  --text-secondary: #4D6257;
+  --text-tertiary: #6C8075;
+  --bezel-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-card: 0 1px 2px rgba(29, 43, 36, 0.05), 0 10px 24px -18px rgba(29, 43, 36, 0.14);
+  --shadow-modal: 0 24px 48px -16px rgba(20, 32, 26, 0.22);
+  --backdrop-rgba: rgba(20, 32, 26, 0.42);
+}
+[data-theme="forest-craft"][data-focus="true"] {
+  --bg-canvas: #E9EFEA;
+  --bg-card: #F6F9F6;
+  --shadow-card: none;
+}
+
+/* Personalizacao de cantos (Reto / Equilibrado / Suave) */
+[data-radius="sharp"] {
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 10px;
+}
+[data-radius="round"] {
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+}
+
+/* Seletor visual de temas & cores */
+.theme-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.theme-swatch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--duration-fast) ease, transform var(--duration-spring) var(--ease-spring);
+}
+.theme-swatch-card:hover { border-color: var(--border-strong); }
+.theme-swatch-card.is-active { border-color: var(--accent-color); box-shadow: 0 0 0 2px var(--accent-ring); }
+.theme-swatch-preview {
+  display: flex;
+  height: 22px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+.theme-swatch-preview > span { flex: 1; }
+.theme-swatch-name { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+.theme-swatch-hint { font-size: 10.5px; color: var(--text-secondary); }
+.accent-dots-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.accent-dot-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+.accent-dot-btn:hover { transform: scale(1.1); }
+.accent-dot-btn.is-active { border-color: var(--text-primary); box-shadow: 0 0 0 2px var(--bg-card); }
+
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body {

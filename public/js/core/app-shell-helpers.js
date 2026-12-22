@@ -292,7 +292,8 @@
       else if (btn.id === 'btn-user-shortcuts' || btn.id === 'btn-sidebar-shortcuts') { closeUserMenu(); global.CTI_KEYBOARD?.openShortcutsGuideModal?.(state.currentRoute); }
       else if (btn.id === 'btn-user-logout') { closeUserMenu(); handlers.doLogout(); }
       else if (btn.id === 'btn-brand-theme') {
-        const nextTheme = s.theme_mode === 'titanium-dark' ? 'warm-atelier' : 'titanium-dark';
+        const isDark = global.CTI_THEME?.isDarkTheme(s.theme_mode);
+        const nextTheme = isDark ? 'warm-atelier' : 'titanium-dark';
         const nextSettings = { ...s, theme_mode: nextTheme };
         saveLocalUiPrefs({ theme_mode: nextTheme });
         global.CTI_THEME.applyThemeSettings(nextSettings);

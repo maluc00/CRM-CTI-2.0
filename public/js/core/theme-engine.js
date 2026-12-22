@@ -1,6 +1,41 @@
 (function attachCtiTheme(global) {
   'use strict';
 
+  const THEMES = [
+    { id: 'warm-atelier', label: 'Warm Atelier', hint: 'Claro acolhedor', dark: false, swatches: ['#F8F6F0', '#FFFFFF', '#0F766E', '#2D2824'] },
+    { id: 'crisp-studio', label: 'Crisp Studio', hint: 'Branco gelo limpo', dark: false, swatches: ['#F4F6F8', '#FFFFFF', '#1D4ED8', '#0F172A'] },
+    { id: 'forest-craft', label: 'Forest Craft', hint: 'Verde-ardósia calmo', dark: false, swatches: ['#F1F5F2', '#FFFFFF', '#047857', '#1D2B24'] },
+    { id: 'titanium-dark', label: 'Titanium Dark', hint: 'Escuro grafite', dark: true, swatches: ['#131418', '#1A1B21', '#14B8A6', '#F4F4F6'] },
+    { id: 'midnight-slate', label: 'Midnight Slate', hint: 'Azul-marinho suave', dark: true, swatches: ['#0B1220', '#121B2E', '#38BDF8', '#F1F5F9'] }
+  ];
+
+  const VALID_THEME_IDS = new Set(THEMES.map((t) => t.id));
+  const DARK_THEME_IDS = new Set(THEMES.filter((t) => t.dark).map((t) => t.id));
+
+  const ACCENT_PRESETS = [
+    { id: 'teal', label: 'Verde Oficina', hex: '#0F766E' },
+    { id: 'cobalt', label: 'Azul Cobalto', hex: '#1D4ED8' },
+    { id: 'amber', label: 'Âmbar Couro', hex: '#B45309' },
+    { id: 'wine', label: 'Bordô Vinho', hex: '#9F1239' },
+    { id: 'emerald', label: 'Esmeralda', hex: '#047857' },
+    { id: 'slate', label: 'Grafite', hex: '#334155' }
+  ];
+
+  const RADIUS_OPTIONS = [
+    { id: 'sharp', label: 'Reto' },
+    { id: 'balanced', label: 'Equilibrado' },
+    { id: 'round', label: 'Suave' }
+  ];
+
+  function isDarkTheme(themeId) {
+    return DARK_THEME_IDS.has(String(themeId || '').trim());
+  }
+
+  function normalizeThemeMode(raw) {
+    const clean = String(raw || '').trim();
+    return VALID_THEME_IDS.has(clean) ? clean : 'warm-atelier';
+  }
+
   function computeLuminance(hexColor) {
     const clean = String(hexColor || '#0F766E').trim();
     const short = /^#([0-9a-fA-F]{3})$/.exec(clean);
@@ -28,18 +63,24 @@
 
   function applyThemeSettings(settings = {}) {
     const root = document.documentElement;
-    const themeMode = settings.theme_mode === 'titanium-dark' ? 'titanium-dark' : 'warm-atelier';
+    const themeMode = normalizeThemeMode(settings.theme_mode);
     const focusMode = Boolean(settings.focus_mode);
-    const compact = Boolean(settings.switches && settings.switches.compact_tables);
+    const custom = settings.ui_custom_theme && typeof settings.ui_custom_theme === 'object' ? settings.ui_custom_theme : {};
+    const radius = ['sharp', 'balanced', 'round'].includes(custom.radius) ? custom.radius : 'balanced';
+    const compact = custom.density === 'compact' || Boolean(settings.switches && settings.switches.compact_tables);
     const rawAccent = String(settings.accent_color || '').trim();
-    const effectiveAccentHex = (themeMode === 'titanium-dark' && (!rawAccent || rawAccent.toUpperCase() === '#0F766E'))
-      ? '#14B8A6'
-      : (rawAccent || '#0F766E');
+    let effectiveAccentHex = rawAccent || '#0F766E';
+    if ((!rawAccent || rawAccent.toUpperCase() === '#0F766E') && themeMode === 'titanium-dark') {
+      effectiveAccentHex = '#14B8A6';
+    } else if ((!rawAccent || rawAccent.toUpperCase() === '#0F766E') && themeMode === 'midnight-slate') {
+      effectiveAccentHex = '#38BDF8';
+    }
     const accent = computeLuminance(effectiveAccentHex);
 
     root.setAttribute('data-theme', themeMode);
     root.setAttribute('data-focus', focusMode ? 'true' : 'false');
     root.setAttribute('data-density', compact ? 'compact' : 'comfortable');
+    root.setAttribute('data-radius', radius);
     root.style.setProperty('--accent-color', accent.hex);
     root.style.setProperty('--accent-contrast', accent.contrastText);
     root.style.setProperty('--accent-ring', accent.focusRing);
@@ -52,6 +93,11 @@
   }
 
   global.CTI_THEME = {
+    THEMES,
+    ACCENT_PRESETS,
+    RADIUS_OPTIONS,
+    isDarkTheme,
+    normalizeThemeMode,
     computeLuminance,
     applyThemeSettings
   };

@@ -58,6 +58,10 @@
     const rightX = cardX + cardW - padX;
 
     const accent = opts.accentColor || global.CTI_STATE?.state?.settings?.accent_color || '#0F766E';
+    const accentInfo = global.CTI_THEME?.computeLuminance ? global.CTI_THEME.computeLuminance(accent) : { contrastText: '#FFFFFF', luminance: 80 };
+    const headerInk = accentInfo.contrastText || '#FFFFFF';
+    const headerMuted = accentInfo.luminance >= 155 ? 'rgba(18,19,22,0.74)' : 'rgba(255,255,255,0.88)';
+    const headerBadgeBg = accentInfo.luminance >= 155 ? 'rgba(18,19,22,0.12)' : 'rgba(255,255,255,0.18)';
     const profile = payload.profile || {};
     const brandName = String(payload.brand_name || opts.brandName || global.CTI_STATE?.state?.settings?.brand_name || 'CTI Pro Oficina');
     const brandSlogan = String(payload.brand_slogan || opts.brandSlogan || global.CTI_STATE?.state?.settings?.brand_slogan || '');
@@ -149,12 +153,12 @@
         g.restore();
 
         // Marca e slogan
-        g.fillStyle = '#FFFFFF';
+        g.fillStyle = headerInk;
         g.font = `700 22px ${FONT_SANS}`;
         g.fillText(brandName.slice(0, 32), leftX, outerPad + 42);
 
         if (profile.show_slogan !== false && brandSlogan) {
-          g.fillStyle = 'rgba(255,255,255,0.88)';
+          g.fillStyle = headerMuted;
           g.font = `400 12.5px ${FONT_SANS}`;
           g.fillText(brandSlogan.slice(0, 52), leftX, outerPad + 64);
         }
@@ -163,17 +167,17 @@
         if (codigoOs) {
           g.font = `700 13px ${FONT_MONO}`;
           const badgeW = Math.max(108, g.measureText(codigoOs).width + 24);
-          g.fillStyle = 'rgba(255,255,255,0.18)';
+          g.fillStyle = headerBadgeBg;
           roundRectPath(g, rightX - badgeW, outerPad + 22, badgeW, 30, 8);
           g.fill();
-          g.fillStyle = '#FFFFFF';
+          g.fillStyle = headerInk;
           g.textAlign = 'center';
           g.fillText(codigoOs, rightX - badgeW / 2, outerPad + 42);
           g.textAlign = 'left';
         }
 
         // Subtitulo + data + status
-        g.fillStyle = 'rgba(255,255,255,0.92)';
+        g.fillStyle = headerMuted;
         g.font = `600 11px ${FONT_SANS}`;
         g.fillText(subtitle.toUpperCase().slice(0, 44), leftX, outerPad + 98);
         if (payload.criado_em_br || statusText) {

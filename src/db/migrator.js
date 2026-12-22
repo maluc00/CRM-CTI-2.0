@@ -291,6 +291,44 @@ const MIGRATIONS = [
         db.exec('ALTER TABLE caixa_ledger ADD COLUMN parcelas INTEGER NOT NULL DEFAULT 1 CHECK (parcelas BETWEEN 1 AND 12);');
       }
     }
+  },
+  {
+    version: '1.10.0',
+    description: 'Expande triggers de configuracoes para 5 temas curados (crisp-studio, midnight-slate, forest-craft)',
+    up: (db) => {
+      db.exec(`
+        DROP TRIGGER IF EXISTS trg_configuracoes_validate_insert;
+        DROP TRIGGER IF EXISTS trg_configuracoes_validate_update;
+        CREATE TRIGGER trg_configuracoes_validate_insert
+        BEFORE INSERT ON configuracoes
+        BEGIN
+          SELECT CASE
+            WHEN NEW.chave = 'operation_mode' AND NEW.valor NOT IN ('OPTICAL_ONLY', 'CUTLERY_ONLY', 'HYBRID')
+            THEN RAISE(ABORT, 'MODO_OPERACAO_INVALIDO')
+            WHEN NEW.chave = 'partners_mode_enabled' AND NEW.valor NOT IN ('0', '1')
+            THEN RAISE(ABORT, 'MODO_PARCEIROS_INVALIDO')
+            WHEN NEW.chave = 'theme_mode' AND NEW.valor NOT IN ('warm-atelier', 'titanium-dark', 'crisp-studio', 'midnight-slate', 'forest-craft')
+            THEN RAISE(ABORT, 'TEMA_INVALIDO')
+            WHEN NEW.chave = 'focus_mode' AND NEW.valor NOT IN ('0', '1')
+            THEN RAISE(ABORT, 'MODO_FOCO_INVALIDO')
+          END;
+        END;
+        CREATE TRIGGER trg_configuracoes_validate_update
+        BEFORE UPDATE ON configuracoes
+        BEGIN
+          SELECT CASE
+            WHEN NEW.chave = 'operation_mode' AND NEW.valor NOT IN ('OPTICAL_ONLY', 'CUTLERY_ONLY', 'HYBRID')
+            THEN RAISE(ABORT, 'MODO_OPERACAO_INVALIDO')
+            WHEN NEW.chave = 'partners_mode_enabled' AND NEW.valor NOT IN ('0', '1')
+            THEN RAISE(ABORT, 'MODO_PARCEIROS_INVALIDO')
+            WHEN NEW.chave = 'theme_mode' AND NEW.valor NOT IN ('warm-atelier', 'titanium-dark', 'crisp-studio', 'midnight-slate', 'forest-craft')
+            THEN RAISE(ABORT, 'TEMA_INVALIDO')
+            WHEN NEW.chave = 'focus_mode' AND NEW.valor NOT IN ('0', '1')
+            THEN RAISE(ABORT, 'MODO_FOCO_INVALIDO')
+          END;
+        END;
+      `);
+    }
   }
 ];
 

@@ -213,7 +213,7 @@
             <button type="button" class="brand-box" id="btn-brand-theme" title="Clique para alternar tema Claro/Escuro">
               <div class="brand-mark">
                 ${brandSvg}
-                <span class="brand-theme-dot" aria-hidden="true">${icon(s.theme_mode === 'titanium-dark' ? 'sun' : 'moon')}</span>
+                <span class="brand-theme-dot" aria-hidden="true">${icon(global.CTI_THEME?.isDarkTheme(s.theme_mode) ? 'sun' : 'moon')}</span>
               </div>
               <div class="brand-meta">
                 <div class="brand-name">${escapeHtml(s.brand_name || 'CTI Pro Oficina')}</div>

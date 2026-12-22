@@ -13,8 +13,18 @@ class ValidationError extends Error {
 }
 
 const VALID_OPERATION_MODES = new Set(['OPTICAL_ONLY', 'CUTLERY_ONLY', 'HYBRID']);
-const VALID_THEMES = new Set(['warm-atelier', 'titanium-dark']);
+const VALID_THEMES = new Set(['warm-atelier', 'titanium-dark', 'crisp-studio', 'midnight-slate', 'forest-craft']);
+const VALID_RADII = new Set(['sharp', 'balanced', 'round']);
+const VALID_DENSITIES = new Set(['comfortable', 'compact']);
 const PRIVATE_CONFIG_KEYS = new Set(['gestao_pin_hash', 'lan_pin_hash', 'lan_pin_sealed', 'backup_vault_config_json']);
+
+function normalizeCustomTheme(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const radius = VALID_RADII.has(src.radius) ? src.radius : 'balanced';
+  const density = VALID_DENSITIES.has(src.density) ? src.density : 'comfortable';
+  const accentPreset = typeof src.accent_preset === 'string' ? src.accent_preset.trim().slice(0, 32) : '';
+  return { radius, density, accent_preset: accentPreset };
+}
 
 function parseJsonSafe(raw, fallback) {
   try {
@@ -46,6 +56,7 @@ function getPublicSettings(db) {
     focus_mode: map.focus_mode === '1',
     accent_color: accentInfo.hex,
     accent_contrast: accentInfo,
+    ui_custom_theme: normalizeCustomTheme(parseJsonSafe(map.ui_custom_theme_json, {})),
     regra_72h_ativa: map.regra_72h_ativa !== '0',
     switches: parseJsonSafe(map.switches_json, {})
   };
@@ -133,14 +144,15 @@ function updateSettings(db, patch = {}, actor = {}) {
     ['company_contact', 'company_contact_json'],
     ['fixed_costs', 'fixed_costs_json'],
     ['monthly_goals', 'monthly_goals_json'],
-    ['scoring_rules', 'scoring_rules_json']
+    ['scoring_rules', 'scoring_rules_json'],
+    ['ui_custom_theme', 'ui_custom_theme_json']
   ];
   for (const [field, dbKey] of jsonFields) {
     if (patch[field] !== undefined && typeof patch[field] === 'object' && patch[field] !== null) {
       if (!PRIVATE_CONFIG_KEYS.has(dbKey)) {
         const valueToSave = field === 'card_fees'
           ? normalizeCardFees(patch[field])
-          : { ...patch[field] };
+          : (field === 'ui_custom_theme' ? normalizeCustomTheme(patch[field]) : { ...patch[field] });
         if (field === 'printer_config') {
           delete valueToSave.open_drawer;
         }

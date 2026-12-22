@@ -149,7 +149,6 @@
       const printer = s.printer_config || {};
       const aiCfg = s.ia_local_config || { enabled: false, provider: 'ollama', endpoint: 'http://localhost:11434', model: '' };
       const sw = s.switches || {};
-      const yiqInfo = global.CTI_THEME.computeLuminance(s.accent_color || '#0F766E');
 
       container.innerHTML = `
         <form id="form-ajustes-crm" class="settings-adv-stack" style="margin-top:0;">
@@ -174,26 +173,16 @@
               </div>
             </section>
 
-            <section class="card card-pad auth-form">
-              <h2 class="modal-title">Aparência & Sons</h2>
-              <div class="form-group">
-                <label class="form-label" for="cfg-theme">Tema</label>
-                <select id="cfg-theme" class="form-select">
-                  <option value="warm-atelier" ${s.theme_mode === 'warm-atelier' ? 'selected' : ''}>Warm Atelier (Claro acolhedor)</option>
-                  <option value="titanium-dark" ${s.theme_mode === 'titanium-dark' ? 'selected' : ''}>Titanium Dark (Escuro)</option>
-                </select>
+            <section class="card card-pad auth-form" style="grid-column: 1 / -1;">
+              <div class="list-card-top" style="flex-wrap:wrap; gap:8px;">
+                <h2 class="modal-title" style="margin:0;">Tema, Cores & Estilo Visual</h2>
+                <label class="switch" title="Modo Foco Universal (F8)">
+                  <input type="checkbox" id="cfg-focus" ${s.focus_mode ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
               </div>
-              <div class="list-card-top">
-                <div><strong>Modo Foco Universal (F8)</strong><p class="form-hint">Reduz distrações visuais durante o expediente.</p></div>
-                <label class="switch"><input type="checkbox" id="cfg-focus" ${s.focus_mode ? 'checked' : ''} /><span class="switch-track"></span></label>
-              </div>
-              <div class="form-group">
-                <label class="form-label" for="cfg-accent">Cor de Destaque (YIQ: <span id="yiq-val" class="mono">${yiqInfo.luminance}</span>)</label>
-                <div style="display:flex; gap:10px; align-items:center;">
-                  <input id="cfg-accent" type="color" value="${escapeHtml(yiqInfo.hex)}" style="width:54px; height:38px; border:none; background:none; cursor:pointer;" />
-                  <span id="yiq-preview" class="badge" style="background:${yiqInfo.hex}; color:${yiqInfo.contrastText}; border-color:${yiqInfo.hex};">Contraste automático</span>
-                </div>
-              </div>
+              <p class="form-hint" style="margin-top:-6px;">As alterações aparecem ao vivo. Clique em Salvar Minha Oficina para manter.</p>
+              ${global.CTI_THEME_PICKER ? global.CTI_THEME_PICKER.renderHtml(s) : ''}
               <div class="list-card-top">
                 <div><strong>Alertas Sonoros</strong><p class="form-hint">Sinais sutis de bancada, caixa e rede (offline).</p></div>
                 <label class="switch"><input type="checkbox" id="cfg-sound-enabled" ${global.CTI_AUDIO?.isEnabled() !== false ? 'checked' : ''} /><span class="switch-track"></span></label>
@@ -299,15 +288,7 @@
         </form>
       `;
 
-      const accentInput = container.querySelector('#cfg-accent');
-      accentInput.addEventListener('input', () => {
-        const info = global.CTI_THEME.computeLuminance(accentInput.value);
-        container.querySelector('#yiq-val').textContent = info.luminance;
-        const badge = container.querySelector('#yiq-preview');
-        badge.style.background = info.hex;
-        badge.style.borderColor = info.hex;
-        badge.style.color = info.contrastText;
-      });
+      global.CTI_THEME_PICKER?.bind(container, s);
 
       container.querySelector('#btn-printer-blocks')?.addEventListener('click', () => {
         if (global.CTI_PRINT_COMPOSER) {
@@ -391,6 +372,7 @@
         saveBtn.disabled = true;
         saveBtn.textContent = 'Salvando...';
         try {
+          const customTheme = global.CTI_THEME_PICKER ? global.CTI_THEME_PICKER.readCustomTheme(container) : (s.ui_custom_theme || {});
           const updated = await global.CTI_API.put('/api/system/settings', {
             operation_mode: container.querySelector('#cfg-op-mode').value,
             partners_mode_enabled: container.querySelector('#cfg-partners').checked,
@@ -399,7 +381,8 @@
             theme_mode: container.querySelector('#cfg-theme').value,
             focus_mode: container.querySelector('#cfg-focus').checked,
             accent_color: container.querySelector('#cfg-accent').value,
-            switches: sw,
+            ui_custom_theme: customTheme,
+            switches: { ...sw, compact_tables: customTheme.density === 'compact' },
             ia_local_config: {
               enabled: container.querySelector('#cfg-ai-enabled').checked,
               provider: container.querySelector('#cfg-ai-prov').value,
