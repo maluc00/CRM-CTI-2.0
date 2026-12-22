@@ -20,6 +20,10 @@
     show(message, type = 'info', durationMs = 3400) {
       const root = toastRoot();
       if (!root) return null;
+      const common = Array.from(root.querySelectorAll('.toast-pill')).filter((n) => !n.querySelector('[data-undo-btn]'));
+      while (common.length >= 3) {
+        common.shift().remove();
+      }
       const el = document.createElement('div');
       const cls = type === 'danger' ? 'is-danger' : (type === 'ok' ? 'is-ok' : '');
       const ledCls = type === 'danger' ? 'led-red' : (type === 'ok' ? 'led-green' : 'led-accent');
@@ -36,6 +40,7 @@
 
   function focusFirstControl(win) {
     setTimeout(() => {
+      if (!document.contains(win) || stack[stack.length - 1]?.win !== win) return;
       const target = win.querySelector('[data-autofocus], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button.btn-accent');
       if (target && typeof target.focus === 'function') target.focus();
     }, 25);
@@ -45,8 +50,34 @@
     const nodes = win.querySelectorAll(
       'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
     );
-    return Array.from(nodes).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    return Array.from(nodes).filter((el) => (el.offsetParent !== null || el === document.activeElement) && !el.closest('.hidden, [hidden]'));
   }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab' || stack.length === 0) return;
+    const top = stack[stack.length - 1];
+    if (!top || !top.win) return;
+    const focusables = getFocusableElements(top.win);
+    if (focusables.length === 0) {
+      ev.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (!active || !top.win.contains(active)) {
+      ev.preventDefault();
+      (ev.shiftKey ? last : first).focus();
+      return;
+    }
+    if (ev.shiftKey && active === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && active === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  }, true);
 
   const ModalManager = {
     hasOpen() {
@@ -98,26 +129,6 @@
       };
       stack.push(entry);
 
-      win.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Tab') return;
-        const focusables = getFocusableElements(win);
-        if (focusables.length === 0) {
-          ev.preventDefault();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (ev.shiftKey) {
-          if (document.activeElement === first || !win.contains(document.activeElement)) {
-            ev.preventDefault();
-            last.focus();
-          }
-        } else if (document.activeElement === last || !win.contains(document.activeElement)) {
-          ev.preventDefault();
-          first.focus();
-        }
-      });
-
       if (entry.guardDirty) {
         const markDirty = (ev) => {
           if (ev.target && ev.target.matches('input, select, textarea')) {
@@ -130,8 +141,14 @@
 
       const requestClose = () => this.requestCloseEntry(entry);
       backdrop.querySelector('[data-modal-close]').addEventListener('click', requestClose);
+      let backdropMouseDown = false;
       backdrop.addEventListener('mousedown', (ev) => {
-        if (ev.target === backdrop) requestClose();
+        backdropMouseDown = ev.target === backdrop;
+      });
+      backdrop.addEventListener('click', (ev) => {
+        const shouldClose = backdropMouseDown && ev.target === backdrop;
+        backdropMouseDown = false;
+        if (shouldClose) requestClose();
       });
 
       if (typeof opts.onMount === 'function') {
@@ -150,15 +167,21 @@
     },
 
     async requestCloseEntry(entry) {
+      if (entry.confirmingClose) return false;
       if (entry.guardDirty && entry.dirty) {
-        const discard = await ActionDialog.confirm({
-          title: 'Descartar alterações?',
-          message: 'Você alterou dados neste formulário. Deseja fechar sem salvar?',
-          confirmLabel: 'Descartar',
-          cancelLabel: 'Continuar Editando',
-          danger: true
-        });
-        if (!discard) return false;
+        entry.confirmingClose = true;
+        try {
+          const discard = await ActionDialog.confirm({
+            title: 'Descartar alterações?',
+            message: 'Você alterou dados neste formulário. Deseja fechar sem salvar?',
+            confirmLabel: 'Descartar',
+            cancelLabel: 'Continuar Editando',
+            danger: true
+          });
+          if (!discard) return false;
+        } finally {
+          entry.confirmingClose = false;
+        }
       }
       this.forceCloseEntry(entry);
       return true;
@@ -197,8 +220,8 @@
           title: opts.title || 'Confirmar ação',
           bodyHtml: `<p>${escapeHtml(opts.message || '')}</p>`,
           footerHtml: `
-            <button type="button" class="btn" data-dlg-cancel>${escapeHtml(opts.cancelLabel || 'Cancelar')}</button>
-            <button type="button" class="${btnCls}" data-dlg-ok data-autofocus>${escapeHtml(opts.confirmLabel || 'Confirmar')}</button>
+            <button type="button" class="btn" data-dlg-cancel ${opts.danger ? 'data-autofocus' : ''}>${escapeHtml(opts.cancelLabel || 'Cancelar')}</button>
+            <button type="button" class="${btnCls}" data-dlg-ok ${opts.danger ? '' : 'data-autofocus'}>${escapeHtml(opts.confirmLabel || 'Confirmar')}</button>
           `,
           onClose: () => done(false),
           onMount: (win, ctrl) => {
@@ -287,16 +310,18 @@
 
       const fill = el.querySelector('.undo-progress-fill');
       fill.style.transition = `transform ${durationMs}ms linear`;
-      requestAnimationFrame(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
         fill.style.transform = 'scaleX(0)';
-      });
+      }));
 
       const timer = setTimeout(() => {
         if (!activeUndo || activeUndo.el !== el) return;
         const commitFn = activeUndo.onCommit;
         activeUndo = null;
         el.remove();
-        if (typeof commitFn === 'function') commitFn();
+        if (typeof commitFn === 'function') {
+          try { Promise.resolve(commitFn()).catch(() => {}); } catch (_err) {}
+        }
       }, durationMs);
 
       activeUndo = { el, timer, onUndo, onCommit };
@@ -309,7 +334,9 @@
       const undoFn = activeUndo.onUndo;
       activeUndo.el.remove();
       activeUndo = null;
-      if (typeof undoFn === 'function') undoFn();
+      if (typeof undoFn === 'function') {
+        try { Promise.resolve(undoFn()).catch(() => {}); } catch (_err) {}
+      }
       Toast.show('Ação desfeita.', 'ok', 2200);
       return true;
     },
@@ -320,7 +347,9 @@
       const commitFn = activeUndo.onCommit;
       activeUndo.el.remove();
       activeUndo = null;
-      if (typeof commitFn === 'function') commitFn();
+      if (typeof commitFn === 'function') {
+        try { Promise.resolve(commitFn()).catch(() => {}); } catch (_err) {}
+      }
     }
   };
 

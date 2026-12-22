@@ -31,7 +31,10 @@
       return `<span class="badge">${st === 'Na Fila' ? 'FILA' : 'BANCADA'}</span>`;
     }
     const meta = SHORT_BADGE[os.motivo_atencao] || SHORT_BADGE.EM_ANDAMENTO;
-    return `<span class="badge ${meta.cls}">${meta.label}</span>`;
+    const extraPronto = os.status === 'PRONTO' && (os.motivo_atencao === 'URGENTE' || os.motivo_atencao === 'GARANTIA')
+      ? '<span class="badge badge-ok">PRONTO</span>'
+      : '';
+    return `<span class="badge ${meta.cls}">${meta.label}</span>${extraPronto}`;
   }
 
   function renderQueueRowsHtml(queue, opts = {}) {
@@ -57,27 +60,33 @@
           const isSelected = selectedId === os.id;
           const hasBalance = Number(os.saldo_devedor) > 0.009;
           const statusLabel = STATUS_LABELS[os.status] || os.status;
-          const locPart = os.localizador_fisico ? ` | Loc: ${escapeHtml(os.localizador_fisico)}` : '';
+          const locPart = os.localizador_fisico ? `Loc: ${escapeHtml(os.localizador_fisico)}` : '';
+          const metaLine = [escapeHtml(os.marca_modelo || ''), locPart, escapeHtml(statusLabel), formatOpenAge(os.dias_em_aberto)]
+            .filter(Boolean)
+            .join(' | ');
           return `
             <div class="dash-acc-row ${isExpanded ? 'is-expanded' : ''} ${isSelected ? 'is-selected' : ''} ${os.oculta_hoje ? 'is-hidden-today' : ''}" data-queue-row="${os.id}" role="listitem">
-              <button type="button" class="dash-acc-summary" data-dash-toggle-row="${os.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-                <span class="dash-acc-left">
-                  <span class="dash-acc-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
-                  <strong class="mono dash-acc-code">${escapeHtml(os.codigo_os)}</strong>
-                  <span class="dash-acc-name">${escapeHtml(os.cliente_nome)}</span>
-                  ${renderCompactBadge(os)}
-                </span>
-                <span class="dash-acc-right">
-                  <span class="mono dash-acc-amount ${hasBalance ? 'dash-balance-due' : 'dash-paid-dot'}">
-                    ${hasBalance ? `Falta ${fmtMoney(os.saldo_devedor)}` : 'Pago'}
+              <div class="dash-acc-summary-wrap">
+                <button type="button" class="dash-acc-summary" data-dash-toggle-row="${os.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                  <span class="dash-acc-left">
+                    <span class="dash-acc-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+                    <strong class="mono dash-acc-code">${escapeHtml(os.codigo_os)}</strong>
+                    <span class="dash-acc-name">${escapeHtml(os.cliente_nome)}</span>
+                    ${renderCompactBadge(os)}
                   </span>
-                </span>
-              </button>
+                  <span class="dash-acc-right">
+                    <span class="mono dash-acc-amount ${hasBalance ? 'dash-balance-due' : 'dash-paid-dot'}">
+                      ${hasBalance ? `Falta ${fmtMoney(os.saldo_devedor)}` : 'Pago'}
+                    </span>
+                  </span>
+                </button>
+                ${os.status === 'PRONTO' ? `<button type="button" class="btn btn-sm btn-accent" data-dash-deliver="${os.id}" style="flex-shrink:0;">${hasBalance ? 'Quitar' : 'Entregar'}</button>` : ''}
+              </div>
               ${isExpanded ? `
                 <div class="dash-acc-detail">
                   <div class="dash-acc-meta">
                     <div><strong>Serviço(s):</strong> ${escapeHtml(os.servicos)}</div>
-                    <div class="form-hint">${escapeHtml(os.marca_modelo)}${locPart} | ${escapeHtml(statusLabel)} | ${formatOpenAge(os.dias_em_aberto)} | Total: <span class="mono">${fmtMoney(os.valor_total)}</span></div>
+                    <div class="form-hint">${metaLine} | Total: <span class="mono">${fmtMoney(os.valor_total)}</span></div>
                   </div>
                   <div class="dash-acc-actions">
                     <button type="button" class="btn btn-sm" data-open-os="${os.id}">Abrir OS</button>

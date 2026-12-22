@@ -290,6 +290,19 @@
   border-style: dashed;
 }
 
+.dash-acc-summary-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 10px;
+}
+
+.dash-acc-summary-wrap .dash-acc-summary {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+
 .dash-acc-summary {
   width: 100%;
   min-height: 40px;

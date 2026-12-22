@@ -6,7 +6,11 @@
   let ws = null;
   let reconnectTimer = null;
   let pingTimer = null;
+  let wsSyncTimer = null;
+  let lastWsSyncMsg = null;
+  let ignoreWsSyncUntil = 0;
   let deferredRefresh = false;
+  let modalObserver = null;
 
   const state = {
     status: null,
@@ -50,10 +54,45 @@
     notify({ ...meta, patch });
   }
 
+  function markLocalAction(ms = 700) {
+    ignoreWsSyncUntil = Math.max(ignoreWsSyncUntil, Date.now() + Number(ms || 700));
+    clearTimeout(wsSyncTimer);
+    wsSyncTimer = null;
+    lastWsSyncMsg = null;
+  }
+
+  function scheduleWsSyncNotify(msg) {
+    lastWsSyncMsg = msg;
+    clearTimeout(wsSyncTimer);
+    wsSyncTimer = setTimeout(() => {
+      const payloadMsg = lastWsSyncMsg;
+      wsSyncTimer = null;
+      lastWsSyncMsg = null;
+      if (Date.now() < ignoreWsSyncUntil) return;
+      if (isInteractingWithModalOrForm()) {
+        deferredRefresh = true;
+        return;
+      }
+      notify({ reason: 'ws-sync', msg: payloadMsg });
+    }, 180);
+  }
+
   function flushDeferredIfIdle() {
     if (!deferredRefresh || isInteractingWithModalOrForm()) return;
     deferredRefresh = false;
     notify({ reason: 'ws-sync' });
+  }
+
+  function bindModalCloseObserver() {
+    if (modalObserver || typeof global.MutationObserver !== 'function') return;
+    const modalRoot = document.getElementById('modal-root');
+    if (!modalRoot) return;
+    modalObserver = new global.MutationObserver(() => {
+      if (modalRoot.children.length === 0) {
+        setTimeout(flushDeferredIfIdle, 0);
+      }
+    });
+    modalObserver.observe(modalRoot, { childList: true });
   }
 
   function connectWebSocket() {
@@ -92,10 +131,11 @@
           notify({ reason: 'ws-status', msg });
           return;
         }
+        if (Date.now() < ignoreWsSyncUntil) return;
         if (isInteractingWithModalOrForm()) {
           deferredRefresh = true;
         } else {
-          notify({ reason: 'ws-sync', msg });
+          scheduleWsSyncNotify(msg);
         }
       } catch (_err) {
         // Ignora frames invalidos
@@ -117,6 +157,9 @@
   function disconnectWebSocket() {
     clearTimeout(reconnectTimer);
     clearInterval(pingTimer);
+    clearTimeout(wsSyncTimer);
+    wsSyncTimer = null;
+    lastWsSyncMsg = null;
     if (ws) {
       try { ws.close(); } catch (_err) {}
       ws = null;
@@ -153,12 +196,18 @@
   }
 
   document.addEventListener('focusout', () => setTimeout(flushDeferredIfIdle, 80));
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindModalCloseObserver);
+  } else {
+    bindModalCloseObserver();
+  }
 
   global.CTI_STATE = {
     state,
     setState,
     subscribe,
     onWsEvent,
+    markLocalAction,
     isInteractingWithModalOrForm,
     flushDeferredIfIdle,
     connectWebSocket,

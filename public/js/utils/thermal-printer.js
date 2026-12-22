@@ -92,14 +92,15 @@
         <button type="button" class="btn" data-prn-direct>
           <span class="icon">${icon('bolt')}</span><span>Enviar Direto (ESC/POS)</span>
         </button>
-        <button type="button" class="btn btn-accent" data-prn-browser>
+        <button type="button" class="btn btn-accent" data-prn-browser data-autofocus>
           <span class="icon">${icon('printer')}</span><span>Imprimir pelo Navegador</span>
         </button>
       `,
-      onMount: (win) => {
+      onMount: (win, ctrl) => {
         const stage = win.querySelector('#print-preview-stage');
         const colBadge = win.querySelector('#print-col-badge');
         const defBtn = win.querySelector('#btn-prn-set-default');
+        let previewSeq = 0;
 
         function syncDefaultBtn() {
           if (!defBtn) return;
@@ -119,13 +120,15 @@
         }
 
         async function reloadPreview() {
+          const seq = ++previewSeq;
           try {
             const qs = new URLSearchParams({ paper_width: activePaper, doc_type: activeDocType });
             const res = await global.CTI_API.get(`/api/printer/os/${osId}/preview?${qs.toString()}`);
+            if (seq !== previewSeq) return;
             currentPayload = res.payload;
             renderStage();
           } catch (err) {
-            Toast.show(err.message, 'danger');
+            if (seq === previewSeq) Toast.show(err.message, 'danger');
           }
         }
 
@@ -165,7 +168,10 @@
         });
 
         win.querySelector('[data-prn-wpp]')?.addEventListener('click', () => global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(osId));
-        win.querySelector('[data-prn-browser]').addEventListener('click', () => triggerBrowserPrint(currentPayload));
+        win.querySelector('[data-prn-browser]').addEventListener('click', () => {
+          triggerBrowserPrint(currentPayload);
+          ctrl.close();
+        });
 
         const directBtn = win.querySelector('[data-prn-direct]');
         directBtn.addEventListener('click', async () => {
@@ -177,9 +183,11 @@
             });
             if (res.printed_direct) {
               Toast.show(`Enviado direto para impressora (${res.driver_used}).`, 'ok');
+              ctrl.close();
             } else {
               Toast.show(res.fallback_reason || 'Impressora direta não configurada; usando navegador.', 'info');
               triggerBrowserPrint(res.payload);
+              ctrl.close();
             }
           } catch (err) {
             Toast.show(err.message, 'danger');
@@ -199,6 +207,7 @@
           } else if (ev.ctrlKey && ev.key === 'Enter') {
             ev.preventDefault();
             triggerBrowserPrint(currentPayload);
+            ctrl.close();
           }
         });
 

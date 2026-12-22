@@ -1,35 +1,35 @@
 (function attachBalcaoViews(global) {
   'use strict';
 
-  let benchViewMode = 'kanban';
-  let benchScope = 'ativa';
-  let benchSearch = '';
-  let benchKpiFilter = '';
-  let pulseKpis = null;
-  let focusWorkbench = false;
-  let selectedIdx = 0;
-  let latestOrders = [];
-  let totalOrders = 0;
-  let histPage = 1;
-  let histPageSize = 20;
-  let activePage = 1;
-  let activePageSize = 20;
-  let histDateFrom = '';
-  let histDateTo = '';
-  let histSort = 'recentes';
-  let histPreset = 'all';
-  let searchAbort = null;
+  let benchViewMode = 'kanban', benchScope = 'ativa', benchSearch = '', benchKpiFilter = '', pulseKpis = null;
+  let focusWorkbench = false, selectedIdx = 0, latestOrders = [], totalOrders = 0;
+  let histPage = 1, histPageSize = 20, activePage = 1, activePageSize = 20, histDateFrom = '', histDateTo = '';
+  let histSort = 'recentes', histPreset = 'all', searchAbort = null, draggingId = null;
 
   const STAGE_LABEL = { FILA: 'Na Fila', BANCADA: 'Em Produção', AGUARDANDO_PECA: 'Em Produção', PRONTO: 'Pronto Retirada', ENTREGUE: 'Entregue', CANCELADA: 'Cancelada' };
   const DOMAIN_LABEL = { OPTICA: 'Óptica', CUTELARIA: 'Cutelaria' };
   const NEXT_STATUS = { FILA: 'BANCADA', BANCADA: 'PRONTO', AGUARDANDO_PECA: 'BANCADA' };
+  const KANBAN_COLS = ['FILA', 'BANCADA', 'PRONTO', 'ENTREGUE'];
 
-  function formatMoney(v) {
-    return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+  function formatMoney(v) { return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`; }
+  function formatDateBr(iso) { return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '-'); }
+  function formatShortAge(os) {
+    let d = os.dias_em_aberto;
+    if (d === undefined || d === null) {
+      const ts = Date.parse(String(os.criado_em || '').replace(' ', 'T'));
+      d = Number.isFinite(ts) ? Math.floor((Date.now() - ts) / 86400000) : 0;
+    }
+    d = Math.max(0, Number(d || 0));
+    return d === 0 ? 'Hoje' : `${d}d`;
   }
-
-  function formatDateBr(iso) {
-    return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '-');
+  function getVisibleOrders() {
+    const base = (benchScope === 'ativa' && benchKpiFilter && global.CTI_BENCH_KPI)
+      ? global.CTI_BENCH_KPI.filterOrders(latestOrders, benchKpiFilter)
+      : latestOrders;
+    if (benchScope === 'ativa' && benchViewMode === 'kanban' && !focusWorkbench) {
+      return KANBAN_COLS.flatMap((col) => base.filter((o) => o.status === col));
+    }
+    return base;
   }
 
   function renderFinancialTag(os) {
@@ -97,17 +97,17 @@
   }
 
   function renderOrderActionButtons(os) {
+    const hasSaldo = Number(os.saldo_devedor) > 0.009;
     if (os.status === 'PRONTO') {
-      const lbl = Number(os.saldo_devedor) > 0.009 ? 'Quitar e Entregar' : 'Entregar';
-      return `<button type="button" class="btn btn-sm btn-accent" data-os-deliver="${os.id}">${lbl}</button>`;
+      const lbl = hasSaldo ? 'Quitar e Entregar' : 'Entregar';
+      const wppBtn = !os.ja_avisado_wpp ? `<button type="button" class="btn btn-sm" data-os-wpp="${os.id}">Avisar</button>` : '';
+      return `${wppBtn}<button type="button" class="btn btn-sm btn-accent" data-os-deliver="${os.id}">${lbl}</button>`;
     }
-    if (os.status === 'BANCADA') {
-      return `<button type="button" class="btn btn-sm btn-accent" data-os-adv="${os.id}" data-next="PRONTO">Pronto</button>`;
-    }
+    const payBtn = hasSaldo && (os.status === 'FILA' || os.status === 'BANCADA') ? `<button type="button" class="btn btn-sm" data-os-pay="${os.id}">Pagar</button>` : '';
+    if (os.status === 'BANCADA') return `${payBtn}<button type="button" class="btn btn-sm btn-accent" data-os-adv="${os.id}" data-next="PRONTO">Pronto</button>`;
     const next = NEXT_STATUS[os.status];
     if (!next) return '';
-    const label = os.status === 'AGUARDANDO_PECA' ? 'Retomar' : 'Produzir';
-    return `<button type="button" class="btn btn-sm btn-accent" data-os-adv="${os.id}" data-next="${next}">${label}</button>`;
+    return `${payBtn}<button type="button" class="btn btn-sm btn-accent" data-os-adv="${os.id}" data-next="${next}">${os.status === 'AGUARDANDO_PECA' ? 'Retomar' : 'Produzir'}</button>`;
   }
 
   function applyHistPreset(preset) {
@@ -127,21 +127,18 @@
     searchAbort = new AbortController();
     const qs = new URLSearchParams({ scope: benchScope });
     if (benchScope === 'historico') {
-      qs.set('page', String(histPage));
-      qs.set('pageSize', String(histPageSize));
-      qs.set('sort', histSort);
+      qs.set('page', String(histPage)); qs.set('pageSize', String(histPageSize)); qs.set('sort', histSort);
       if (histDateFrom) qs.set('date_from', histDateFrom);
       if (histDateTo) qs.set('date_to', histDateTo);
-    } else {
-      qs.set('limit', '120');
-    }
+    } else qs.set('limit', '120');
     if (benchSearch) qs.set('search', benchSearch);
     const f = global.CTI_STATE.state.domainFilter;
     if (f && f !== 'ALL') qs.set('dominio', f);
     const domPulse = f && f !== 'ALL' ? f : 'ALL';
+    const wantPulse = benchScope === 'ativa' && !benchSearch;
     const [res, pulseRes] = await Promise.all([
       global.CTI_API.get(`/api/os?${qs.toString()}`, { signal: searchAbort.signal }),
-      global.CTI_API.get(`/api/dashboard/pulse?dominio=${encodeURIComponent(domPulse)}`).catch(() => null)
+      wantPulse ? global.CTI_API.get(`/api/dashboard/pulse?dominio=${encodeURIComponent(domPulse)}`, { signal: searchAbort.signal }).catch(() => null) : Promise.resolve(null)
     ]);
     latestOrders = res.orders || [];
     totalOrders = Number(res.total ?? latestOrders.length);
@@ -155,10 +152,8 @@
     const { escapeHtml } = global.CTI_UI;
     const isGestao = global.CTI_STATE.state.activeMode === 'GESTAO';
     const effectiveMode = (benchViewMode === 'kanban' && benchScope !== 'ativa') ? 'lista' : benchViewMode;
-    const visibleOrders = (benchScope === 'ativa' && benchKpiFilter && global.CTI_BENCH_KPI)
-      ? global.CTI_BENCH_KPI.filterOrders(latestOrders, benchKpiFilter)
-      : latestOrders;
-    const cols = ['FILA', 'BANCADA', 'PRONTO', 'ENTREGUE'];
+    const visibleOrders = getVisibleOrders();
+    const cols = KANBAN_COLS;
 
     if (focusWorkbench && global.CTI_SURGICAL_MODE) {
       return global.CTI_SURGICAL_MODE.renderHtml({
@@ -192,7 +187,7 @@
                   return `
                     <article class="card os-card card-interactive ${os.id === selectedId ? 'is-selected' : ''} ${urgentCls} ${reworkCls}" data-card-id="${os.id}" draggable="${canDrag ? 'true' : 'false'}">
                       <div class="list-card-top">
-                        <span class="mono"><strong>${escapeHtml(os.codigo_os)}</strong></span>
+                        <span class="mono"><strong>${escapeHtml(os.codigo_os)}</strong> <span class="form-hint" style="font-size:11px;">${formatShortAge(os)}</span></span>
                         ${renderCardPriorityBadge(os, escapeHtml)}
                       </div>
                       <div>
@@ -249,7 +244,7 @@
             <thead><tr><th>Código</th><th>Cliente</th><th class="col-hide-compact">Serviços</th><th class="col-hide-compact">Entrada</th><th>Estágio</th><th>Financeiro</th><th>Ações</th></tr></thead>
             <tbody>
               ${pagedOrders.map((os) => `
-                <tr>
+                <tr class="row-clickable ${os.id === latestOrders[selectedIdx]?.id ? 'is-selected' : ''}" data-row-id="${os.id}" style="cursor:pointer;">
                   <td class="mono"><strong>${escapeHtml(os.codigo_os)}</strong></td>
                   <td>${escapeHtml(os.cliente_nome)}</td>
                   <td class="col-hide-compact">${escapeHtml((os.itens || []).map((i) => i.descricao).join(', '))}</td>
@@ -264,7 +259,7 @@
         </div>
         <div class="list-cards-mobile card-pad">
           ${pagedOrders.map((os) => `
-            <article class="card list-card">
+            <article class="card list-card card-interactive ${os.id === latestOrders[selectedIdx]?.id ? 'is-selected' : ''}" data-card-id="${os.id}">
               <div class="list-card-top"><strong class="mono">${escapeHtml(os.codigo_os)}</strong><span class="badge badge-accent">${STAGE_LABEL[os.estagio_operacional] || os.status}</span></div>
               <strong>${escapeHtml(os.cliente_nome)}</strong>
               <p class="form-hint">${escapeHtml((os.itens || []).map((i) => i.descricao).join(', '))}</p>
@@ -319,6 +314,18 @@
       }, 160);
     });
 
+    benchRoot.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || !ev.target || ev.target.id !== 'bench-search-input') return;
+      const q = ev.target.value.trim().toLowerCase();
+      const vis = getVisibleOrders();
+      const exact = q ? vis.find((o) => String(o.codigo_os || '').toLowerCase() === q) : null;
+      const pick = exact || (vis.length === 1 ? vis[0] : null);
+      if (pick) {
+        ev.preventDefault();
+        global.CTI_MODAL_OS_DETAIL.open(pick.id, { onUpdated: () => getRerender()(true) });
+      }
+    });
+
     benchRoot.addEventListener('click', (ev) => {
       const rerender = getRerender();
 
@@ -336,43 +343,19 @@
       }
 
       const presetBtn = ev.target.closest('[data-hist-preset]');
-      if (presetBtn) {
-        applyHistPreset(presetBtn.getAttribute('data-hist-preset'));
-        rerender(true);
-        return;
-      }
-
+      if (presetBtn) { applyHistPreset(presetBtn.getAttribute('data-hist-preset')); rerender(true); return; }
       const modeBtn = ev.target.closest('[data-bench-mode]');
-      if (modeBtn) {
-        benchViewMode = modeBtn.getAttribute('data-bench-mode');
-        rerender(false);
-        return;
-      }
-
+      if (modeBtn) { benchViewMode = modeBtn.getAttribute('data-bench-mode'); rerender(false); return; }
       const kpiAction = global.CTI_BENCH_KPI?.resolveKpiClick(ev.target, benchKpiFilter, benchScope);
       if (kpiAction) {
-        benchScope = kpiAction.scope;
-        benchKpiFilter = kpiAction.filter;
-        activePage = 1;
+        benchScope = kpiAction.scope; benchKpiFilter = kpiAction.filter; activePage = 1;
         if (kpiAction.preset) applyHistPreset(kpiAction.preset);
         rerender(kpiAction.reload);
         return;
       }
-
       const scopeBtn = ev.target.closest('[data-scope]');
-      if (scopeBtn) {
-        benchScope = scopeBtn.getAttribute('data-scope');
-        benchKpiFilter = '';
-        histPage = 1;
-        rerender(true);
-        return;
-      }
-
-      if (ev.target.closest('[data-toggle-focus-bench]')) {
-        focusWorkbench = !focusWorkbench;
-        rerender(false);
-        return;
-      }
+      if (scopeBtn) { benchScope = scopeBtn.getAttribute('data-scope'); benchKpiFilter = ''; histPage = 1; rerender(true); return; }
+      if (ev.target.closest('[data-toggle-focus-bench]')) { focusWorkbench = !focusWorkbench; rerender(false); return; }
 
       if (ev.target.closest('[data-surgical-prev]') || ev.target.closest('[data-surgical-next]')) {
         const isPrev = Boolean(ev.target.closest('[data-surgical-prev]'));
@@ -388,26 +371,16 @@
 
       if (ev.target.closest('#bench-btn-nova-os')) { global.CTI_MODAL_CHECKIN.open({ onCreated: () => rerender(true) }); return; }
 
-      const wppBtn = ev.target.closest('[data-os-wpp]');
+    const wppBtn = ev.target.closest('[data-os-wpp]');
       if (wppBtn) {
         const id = Number(wppBtn.getAttribute('data-os-wpp'));
-        const osObj = latestOrders.find((x) => x.id === id);
-        global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(id, { order: osObj || null });
+        global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(id, { order: latestOrders.find((x) => x.id === id) || null });
         return;
       }
-
       const openBtn = ev.target.closest('[data-os-open]');
-      if (openBtn) {
-        global.CTI_MODAL_OS_DETAIL.open(Number(openBtn.getAttribute('data-os-open')), { onUpdated: () => rerender(true) });
-        return;
-      }
-
+      if (openBtn) { global.CTI_MODAL_OS_DETAIL.open(Number(openBtn.getAttribute('data-os-open')), { onUpdated: () => rerender(true) }); return; }
       const printBtn = ev.target.closest('[data-os-print]');
-      if (printBtn) {
-        global.CTI_PRINTER.printOrderById(Number(printBtn.getAttribute('data-os-print')));
-        return;
-      }
-
+      if (printBtn) { global.CTI_PRINTER.printOrderById(Number(printBtn.getAttribute('data-os-print'))); return; }
       const advBtn = ev.target.closest('[data-os-adv]');
       if (advBtn) {
         const osObj = latestOrders.find((x) => x.id === Number(advBtn.getAttribute('data-os-adv')));
@@ -415,6 +388,12 @@
         return;
       }
 
+      const payBtn = ev.target.closest('[data-os-pay]');
+      if (payBtn) {
+        const osObj = latestOrders.find((x) => x.id === Number(payBtn.getAttribute('data-os-pay')));
+        if (osObj) global.CTI_MODAL_OS_DETAIL.openSettlementModal(osObj, () => rerender(true), { deliverDefault: false });
+        return;
+      }
       const delivBtn = ev.target.closest('[data-os-deliver]');
       if (delivBtn) {
         const osObj = latestOrders.find((x) => x.id === Number(delivBtn.getAttribute('data-os-deliver')));
@@ -427,10 +406,16 @@
             .then(() => { Toast.show(`${osObj.codigo_os} entregue.`, 'ok'); rerender(true); })
             .catch((e) => { Toast.show(e.message, 'danger'); delivBtn.disabled = false; });
         }
+        return;
+      }
+      if (!ev.target.closest('button, a, input, select, textarea, label')) {
+        const bodyCard = ev.target.closest('.os-card[data-card-id], .list-card[data-card-id], tr[data-row-id]');
+        if (bodyCard) {
+          const id = Number(bodyCard.getAttribute('data-card-id') || bodyCard.getAttribute('data-row-id'));
+          if (id) global.CTI_MODAL_OS_DETAIL.open(id, { onUpdated: () => rerender(true) });
+        }
       }
     });
-
-    let draggingId = null;
     benchRoot.addEventListener('dragstart', (ev) => {
       const card = ev.target.closest('.os-card[data-card-id]');
       if (!card) return;
@@ -491,10 +476,13 @@
   async function renderBancada(container, forceReload = true, silent = false) {
     const { icon } = global.CTI_ICONS;
     const { escapeHtml } = global.CTI_UI;
+    if (silent && draggingId !== null) return;
     const navTarget = global.CTI_STATE?.state?.navTabTarget;
-    if (navTarget?.route === 'bancada' && navTarget.tab) {
-      benchScope = navTarget.tab === 'historico' ? 'historico' : 'ativa';
-      global.CTI_STATE.setState({ navTabTarget: null });
+    if (navTarget?.route === 'bancada') {
+      if (navTarget.tab) benchScope = navTarget.tab === 'historico' ? 'historico' : 'ativa';
+      benchKpiFilter = navTarget.filter || '';
+      if (navTarget.preset) applyHistPreset(navTarget.preset);
+      global.CTI_STATE.state.navTabTarget = null;
     }
     if (benchScope !== 'ativa' && benchScope !== 'historico') benchScope = 'ativa';
     if (benchViewMode === 'cards') benchViewMode = 'kanban';
@@ -558,10 +546,11 @@
 
   function handleBenchHotkey(key, rerender) {
     if (!global.CTI_BENCH_HOTKEYS) return false;
+    const localRerender = document.getElementById('bench-root')?._benchRerender || rerender;
     return global.CTI_BENCH_HOTKEYS.handle({
       key,
-      rerender,
-      getState: () => ({ latestOrders, selectedIdx, focusWorkbench, benchScope, benchViewMode }),
+      rerender: localRerender,
+      getState: () => ({ latestOrders, visibleOrders: getVisibleOrders(), selectedIdx, focusWorkbench, benchScope, benchViewMode }),
       setState: (patch) => {
         if (patch.benchViewMode !== undefined) benchViewMode = patch.benchViewMode;
         if (patch.focusWorkbench !== undefined) focusWorkbench = patch.focusWorkbench;

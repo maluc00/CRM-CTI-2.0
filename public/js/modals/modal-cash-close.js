@@ -42,6 +42,9 @@
       footerHtml: `<button type="button" class="btn" data-cash-cancel>Cancelar</button><button type="button" class="btn btn-accent" data-cash-go>Abrir Caixa</button>`,
       onMount: (win, ctrl) => {
         const goBtn = win.querySelector('[data-cash-go]');
+        const saldoInp = win.querySelector('#cash-open-saldo');
+        saldoInp?.addEventListener('focus', () => saldoInp.select());
+        setTimeout(() => { saldoInp?.select?.(); }, 40);
         const submit = async () => {
           goBtn.disabled = true;
           try {
@@ -190,13 +193,31 @@
           sumEl.textContent = formatMoney(total);
         }
 
-        for (const inp of win.querySelectorAll('[data-denom]')) {
+        const denomInputs = Array.from(win.querySelectorAll('[data-denom]'));
+        denomInputs.forEach((inp, idx) => {
           inp.addEventListener('input', () => {
             denomQty[inp.getAttribute('data-denom')] = Number(inp.value || 0);
+            if (directEl.value) {
+              directContado = '';
+              directEl.value = '';
+            }
             recalcDenom();
           });
-        }
-        directEl.addEventListener('input', () => { directContado = directEl.value; });
+          inp.addEventListener('keydown', (ev) => {
+            if (ev.key !== 'Enter') return;
+            ev.preventDefault();
+            const nextEl = denomInputs[idx + 1] || win.querySelector('#close-pix-ok');
+            nextEl?.focus();
+          });
+        });
+        directEl.addEventListener('input', () => {
+          directContado = directEl.value;
+          if (directContado.trim() !== '') {
+            for (const d of BRL_DENOMINATIONS) denomQty[d.val] = 0;
+            for (const inp of denomInputs) inp.value = '';
+            recalcDenom();
+          }
+        });
 
         win.querySelector('[data-close-cancel]').addEventListener('click', () => ModalManager.closeTop());
 

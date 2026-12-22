@@ -66,6 +66,46 @@
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#amend-mount');
         const saveBtn = win.querySelector('[data-amend-save]');
+        let catSpotCtrl = null;
+        const catalogOptions = [
+          ...catalogItens.map((c) => ({ value: `item:${c.id}`, label: `${c.abreviacao_balcao || c.nome_tecnico} - ${c.nome_tecnico}`, meta: formatMoney(c.preco_venda), kind: 'item', raw: c })),
+          ...catalogCombos.map((cb) => ({ value: `combo:${cb.id}`, label: `[Combo] ${cb.abreviacao || cb.nome}`, meta: formatMoney(cb.preco_combo), kind: 'combo', raw: cb }))
+        ];
+
+        function addPickedToItems(picked) {
+          if (!picked || !picked.raw) return;
+          const isCombo = picked.kind === 'combo';
+          const raw = picked.raw;
+          const existing = items.find((x) => (isCombo ? x.combo_id === raw.id : x.item_id === raw.id));
+          if (existing) {
+            existing.quantidade = Number(existing.quantidade || 1) + 1;
+          } else {
+            items.push({
+              item_id: isCombo ? null : raw.id,
+              combo_id: isCombo ? raw.id : null,
+              descricao: isCombo ? raw.nome : raw.nome_tecnico,
+              tipo: isCombo ? 'COMBO' : raw.tipo,
+              dominio: raw.dominio,
+              quantidade: 1,
+              valor_unitario: Number((isCombo ? raw.preco_combo : raw.preco_venda) || 0)
+            });
+          }
+          render();
+        }
+
+        function ensureSpotMounted() {
+          const el = mount.querySelector('#am-cat-spot');
+          if (!el || el.dataset.spotInit === '1' || !global.CTI_SPOTLIGHT) return;
+          el.dataset.spotInit = '1';
+          el.setAttribute('data-morph-skip', 'true');
+          catSpotCtrl = global.CTI_SPOTLIGHT.createSpotlightSelect(el, {
+            items: catalogOptions,
+            placeholder: 'Buscar serviço, produto ou combo...',
+            keepFocusOnSelect: true,
+            clearOnSelect: true,
+            onSelect: addPickedToItems
+          });
+        }
 
         function updateSummaryDom() {
           const sum = calcSummary();
@@ -108,14 +148,10 @@
               </div>
 
               <div class="card card-pad" style="display:flex; flex-direction:column; gap:10px;">
-                <div class="list-card-top">
+                <div class="list-card-top" style="gap:8px; flex-wrap:wrap;">
                   <strong>Itens da OS (${items.length})</strong>
-                  <div class="module-actions">
-                    <select id="am-add-cat" class="form-select" style="max-width:260px;">
-                      <option value="">+ Adicionar do catálogo...</option>
-                      ${catalogItens.map((c) => `<option value="item:${c.id}">${escapeHtml(c.abreviacao_balcao || c.nome_tecnico)} (${formatMoney(c.preco_venda)})</option>`).join('')}
-                      ${catalogCombos.map((cb) => `<option value="combo:${cb.id}">[Combo] ${escapeHtml(cb.abreviacao || cb.nome)} (${formatMoney(cb.preco_combo)})</option>`).join('')}
-                    </select>
+                  <div class="module-actions" style="flex:1; min-width:220px; justify-content:flex-end;">
+                    <div id="am-cat-spot" data-morph-skip="true" style="flex:1; max-width:300px;"></div>
                     <button type="button" class="btn btn-sm" id="am-add-custom"><span class="icon">${icon('plus')}</span><span>Avulso</span></button>
                   </div>
                 </div>
@@ -123,7 +159,11 @@
                   ${items.map((it, idx) => `
                     <div class="list-card-top" style="gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--border-subtle); padding-bottom:6px;">
                       <span style="flex:2; min-width:160px;"><strong>${escapeHtml(it.descricao)}</strong> <span class="badge">${escapeHtml(it.tipo)}</span></span>
-                      <input type="number" step="1" min="1" class="form-control mono" style="width:78px;" data-am-qty="${idx}" value="${it.quantidade}" aria-label="Quantidade" />
+                      <div style="display:flex; align-items:center; gap:4px;">
+                        <button type="button" class="btn btn-sm btn-ghost btn-icon" data-am-dec="${idx}" aria-label="Diminuir quantidade" style="width:28px; min-height:28px; padding:0;">-</button>
+                        <input type="number" step="1" min="1" class="form-control mono" style="width:58px; text-align:center;" data-am-qty="${idx}" value="${it.quantidade}" aria-label="Quantidade" />
+                        <button type="button" class="btn btn-sm btn-ghost btn-icon" data-am-inc="${idx}" aria-label="Aumentar quantidade" style="width:28px; min-height:28px; padding:0;">+</button>
+                      </div>
                       <input type="text" inputmode="decimal" data-mask="money" placeholder="0,00" class="form-control mono" style="width:110px;" data-am-price="${idx}" value="${escapeHtml(fmtInp(it.valor_unitario))}" aria-label="Valor unitário" />
                       <span class="mono" data-am-line-total="${idx}" style="min-width:90px; text-align:right;">${formatMoney(it.quantidade * it.valor_unitario)}</span>
                       <button type="button" class="btn btn-sm btn-danger" data-am-del="${idx}" ${items.length <= 1 ? 'disabled' : ''}>Remover</button>
@@ -141,7 +181,10 @@
                   </select>
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="am-desc-val">Valor do Desconto</label>
+                  <div class="list-card-top">
+                    <label class="form-label" for="am-desc-val" style="margin:0;">Valor do Desconto</label>
+                    <button type="button" class="chip-btn ${descTipo === 'PERCENTUAL' && Number(descValor) === 10 ? 'is-active' : ''}" id="am-disc-10">10% PIX/Dinheiro</button>
+                  </div>
                   <input id="am-desc-val" class="form-control mono" ${descTipo === 'PERCENTUAL' ? `type="number" step="0.1" min="0" max="100" placeholder="%" value="${descValor}"` : `type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(descValor))}"`} />
                 </div>
               </div>
@@ -160,6 +203,7 @@
           if (global.CTI_DOM) global.CTI_DOM.morphHtml(mount, html);
           else mount.innerHTML = html;
 
+          ensureSpotMounted();
           saveBtn.disabled = sum.belowPaid;
         }
 
@@ -195,41 +239,7 @@
           mount.addEventListener('change', (ev) => {
             const t = ev.target;
             if (!t) return;
-            if (t.id === 'am-add-cat') {
-              const val = t.value;
-              if (!val) return;
-              const [kind, rawId] = val.split(':');
-              const id = Number(rawId);
-              if (kind === 'item') {
-                const found = catalogItens.find((c) => c.id === id);
-                if (found) {
-                  items.push({
-                    item_id: found.id,
-                    combo_id: null,
-                    descricao: found.nome_tecnico,
-                    tipo: found.tipo,
-                    dominio: found.dominio,
-                    quantidade: 1,
-                    valor_unitario: Number(found.preco_venda || 0)
-                  });
-                }
-              } else if (kind === 'combo') {
-                const cb = catalogCombos.find((c) => c.id === id);
-                if (cb) {
-                  items.push({
-                    item_id: null,
-                    combo_id: cb.id,
-                    descricao: cb.nome,
-                    tipo: 'COMBO',
-                    dominio: cb.dominio,
-                    quantidade: 1,
-                    valor_unitario: Number(cb.preco_combo || 0)
-                  });
-                }
-              }
-              t.value = '';
-              render();
-            } else if (t.id === 'am-desc-tipo') {
+            if (t.id === 'am-desc-tipo') {
               descTipo = t.value;
               descValor = 0;
               render();
@@ -237,6 +247,27 @@
           });
 
           mount.addEventListener('click', async (ev) => {
+            if (ev.target.closest('#am-disc-10')) {
+              const isTen = descTipo === 'PERCENTUAL' && Number(descValor) === 10;
+              descTipo = isTen ? 'VALOR' : 'PERCENTUAL';
+              descValor = isTen ? 0 : 10;
+              render();
+              return;
+            }
+            const decBtn = ev.target.closest('[data-am-dec]');
+            if (decBtn) {
+              const i = Number(decBtn.getAttribute('data-am-dec'));
+              items[i].quantidade = Math.max(1, Number(items[i].quantidade || 1) - 1);
+              render();
+              return;
+            }
+            const incBtn = ev.target.closest('[data-am-inc]');
+            if (incBtn) {
+              const i = Number(incBtn.getAttribute('data-am-inc'));
+              items[i].quantidade = Number(items[i].quantidade || 1) + 1;
+              render();
+              return;
+            }
             if (ev.target.closest('#am-add-custom')) {
               const desc = await ActionDialog.prompt({ title: 'Item Avulso na OS', label: 'Descrição do serviço ou peça', minLength: 2 });
               if (!desc) return;
@@ -264,6 +295,12 @@
         }
 
         bindEventsOnce();
+        win.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !saveBtn.disabled) {
+            ev.preventDefault();
+            saveBtn.click();
+          }
+        });
 
         win.querySelector('[data-amend-cancel]').addEventListener('click', () => ModalManager.closeTop());
         saveBtn.addEventListener('click', async () => {

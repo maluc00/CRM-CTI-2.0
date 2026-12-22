@@ -19,28 +19,24 @@
     const { icon } = global.CTI_ICONS;
     const { newIdempotencyKey } = global.CTI_API;
 
-    let activeTab = opts.tab === 'avulsa' ? 'avulsa' : 'pendencias';
-    let cashOpen = true;
-    let pendingOrders = [];
-    let pendingSearch = '';
+    let activeTab = opts.tab === 'avulsa' ? 'avulsa' : 'pendencias', cashOpen = true, pendingOrders = [], pendingSearch = '';
     let selectedOsId = opts.preselectOsId ? Number(opts.preselectOsId) : null;
-
-    let receiveAmount = 0;
-    let deliverOnPay = true;
+    let receiveAmount = 0, deliverOnPay = true, pendShowDisc = false, pendDiscType = 'VALOR', pendDiscVal = 0;
     const payState = global.CTI_PAYMENT_WIDGET.createState(0);
+    let catalogItems = [], catalogSearch = '', catalogLoaded = false, clientsLoaded = false, cart = [];
+    let discountValue = 0, discountType = 'VALOR', saleCustomerId = '', customersList = [];
+    let pendingTimer = null, catalogTimer = null, pendingAbort = null, catalogAbort = null, idemKey = newIdempotencyKey('pdv');
+    const activeDom = global.CTI_STATE?.state?.settings?.operation_mode === 'CUTLERY_ONLY' ? 'CUTELARIA' : 'OPTICA';
 
-    // Estado Venda Balcao Avulsa
-    let catalogItems = [];
-    let catalogSearch = '';
-    let cart = [];
-    let discountValue = 0;
-    let discountType = 'VALOR';
-    let saleCustomerId = '';
-    let customersList = [];
-
-    let pendingTimer = null;
-    let catalogTimer = null;
-    let idemKey = newIdempotencyKey('pdv');
+    function calcPendingSaldo(os) {
+      if (!os) return 0;
+      const baseSaldo = roundMoney(os.saldo_devedor);
+      const sub = roundMoney(os.subtotal || os.valor_total || 0);
+      const d = pendDiscType === 'PERCENTUAL'
+        ? roundMoney(sub * Math.min(100, Math.max(0, pendDiscVal)) / 100)
+        : Math.min(sub, Math.max(0, roundMoney(pendDiscVal)));
+      return Math.max(0, roundMoney(baseSaldo - d));
+    }
 
     function getSelectedOrder() {
       return pendingOrders.find((o) => Number(o.id) === Number(selectedOsId)) || pendingOrders[0] || null;
@@ -55,9 +51,14 @@
       return { subtotal, disc, total };
     }
 
-    function syncAmountDefaultsForOs(os) {
+    function syncAmountDefaultsForOs(os, resetDisc = true) {
       if (!os) return;
-      const saldo = roundMoney(os.saldo_devedor);
+      if (resetDisc) {
+        pendShowDisc = false;
+        pendDiscType = 'VALOR';
+        pendDiscVal = 0;
+      }
+      const saldo = calcPendingSaldo(os);
       receiveAmount = saldo;
       global.CTI_PAYMENT_WIDGET.syncTarget(payState, saldo);
       deliverOnPay = os.status !== 'ENTREGUE';
@@ -73,20 +74,45 @@
         <button type="button" class="btn" data-pdv-close>Fechar (Esc)</button>
         <button type="button" class="btn btn-accent" id="pdv-confirm-btn">Confirmar Recebimento</button>
       `,
+      onClose: () => {
+        clearTimeout(pendingTimer);
+        clearTimeout(catalogTimer);
+        if (pendingAbort) pendingAbort.abort();
+        if (catalogAbort) catalogAbort.abort();
+      },
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#pdv-modal-mount');
         const confirmBtn = win.querySelector('#pdv-confirm-btn');
 
-        function renderView() {
+        function syncConfirmState() {
           const os = getSelectedOrder();
           const cartTotals = getCartTotals();
           const activeTarget = activeTab === 'pendencias' ? roundMoney(receiveAmount) : cartTotals.total;
-          global.CTI_PAYMENT_WIDGET.syncTarget(payState, activeTarget);
-          const canConfirm = activeTab === 'pendencias' ? Boolean(os && activeTarget > 0) : cart.length > 0;
+          const payValid = !global.CTI_PAYMENT_WIDGET.isValid || global.CTI_PAYMENT_WIDGET.isValid(payState, activeTarget);
+          const canConfirm = activeTab === 'pendencias' ? Boolean(os && activeTarget > 0 && payValid) : (cart.length > 0 && payValid);
           confirmBtn.disabled = !canConfirm;
           confirmBtn.textContent = activeTab === 'pendencias'
             ? (os ? `Receber ${formatMoney(activeTarget)}` : 'Nenhuma Pendência')
             : `Finalizar Venda ${formatMoney(cartTotals.total)}`;
+          return { os, cartTotals, activeTarget };
+        }
+
+        function renderPayWidgetSlot(target, txid) {
+          const paySlot = mount.querySelector('#pdv-pay-widget-slot');
+          if (!paySlot) return;
+          global.CTI_PAYMENT_WIDGET.syncTarget(payState, target);
+          const wh = global.CTI_PAYMENT_WIDGET.renderHtml(payState, target);
+          if (global.CTI_DOM) global.CTI_DOM.morphHtml(paySlot, wh);
+          else paySlot.innerHTML = wh;
+          global.CTI_PAYMENT_WIDGET.bindAndRefresh(paySlot, payState, target, txid, () => {
+            renderView();
+          });
+        }
+
+        function renderView() {
+          const { os, cartTotals, activeTarget } = syncConfirmState();
+          global.CTI_PAYMENT_WIDGET.syncTarget(payState, activeTarget);
+          const pendNetSaldo = calcPendingSaldo(os);
 
           const pdvHtml = `
             ${!cashOpen ? `
@@ -144,7 +170,20 @@
                     <div class="pdv-total-summary">
                       <div class="list-card-top"><span class="form-hint">Total da OS</span><span class="mono">${formatMoney(os.valor_total)}</span></div>
                       <div class="list-card-top"><span class="form-hint">Já Pago</span><span class="mono">${formatMoney(os.valor_pago)}</span></div>
-                      <div class="list-card-top"><strong>Saldo Devedor</strong><strong class="mono">${formatMoney(os.saldo_devedor)}</strong></div>
+                      <div class="list-card-top"><strong>Saldo Devedor</strong><strong class="mono" id="pdv-pend-saldo-lbl">${formatMoney(pendNetSaldo)}</strong></div>
+                      <div class="module-actions" style="justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                        <button type="button" class="chip-btn ${pendShowDisc || Number(pendDiscVal) > 0 ? 'is-active' : ''}" id="pdv-pend-disc-toggle">+ Desconto</button>
+                        <button type="button" class="chip-btn ${pendDiscType === 'PERCENTUAL' && Number(pendDiscVal) === 10 ? 'is-active' : ''}" id="pdv-pend-disc10">10% PIX/Dinheiro</button>
+                      </div>
+                      ${pendShowDisc || Number(pendDiscVal) > 0 ? `
+                        <div class="grid-2" style="margin-top:4px;">
+                          <select id="pdv-pend-disc-type" class="form-select">
+                            <option value="VALOR" ${pendDiscType === 'VALOR' ? 'selected' : ''}>Desconto R$</option>
+                            <option value="PERCENTUAL" ${pendDiscType === 'PERCENTUAL' ? 'selected' : ''}>Desconto %</option>
+                          </select>
+                          <input id="pdv-pend-disc-val" class="form-control mono" ${pendDiscType === 'PERCENTUAL' ? `type="number" step="0.1" min="0" max="100" placeholder="%" value="${pendDiscVal}"` : `type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(pendDiscVal))}"`} />
+                        </div>
+                      ` : ''}
                     </div>
                     <div class="form-group">
                       <div class="list-card-top">
@@ -154,7 +193,7 @@
                       <input id="pdv-rec-amount" class="form-control mono" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(receiveAmount))}" />
                     </div>
                     <div id="pdv-pay-widget-slot">${global.CTI_PAYMENT_WIDGET.renderHtml(payState, activeTarget)}</div>
-                    ${os.status !== 'ENTREGUE' && roundMoney(receiveAmount) >= roundMoney(os.saldo_devedor) - 0.01 ? `
+                    ${os.status !== 'ENTREGUE' && roundMoney(receiveAmount) >= pendNetSaldo - 0.01 ? `
                       <label class="list-card-top" style="cursor:pointer;">
                         <span>Marcar OS como Entregue automaticamente</span>
                         <input id="pdv-deliver-chk" type="checkbox" ${deliverOnPay ? 'checked' : ''} />
@@ -231,11 +270,30 @@
           if (paySlot) {
             global.CTI_PAYMENT_WIDGET.bindAndRefresh(paySlot, payState, activeTarget, os ? os.codigo_os : 'PDVBALCAO', renderView);
           }
+          syncConfirmState();
         }
 
         function bindEventsOnce() {
           if (mount.dataset.pdvBound === '1') return;
           mount.dataset.pdvBound = '1';
+
+          win.addEventListener('keydown', (ev) => {
+            if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !confirmBtn.disabled) {
+              ev.preventDefault();
+              confirmBtn.click();
+              return;
+            }
+            if (ev.target && ev.target.id === 'pdv-pend-search' && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+              if (pendingOrders.length === 0) return;
+              ev.preventDefault();
+              const curPos = Math.max(0, pendingOrders.findIndex((o) => Number(o.id) === Number(selectedOsId)));
+              const nextPos = (curPos + (ev.key === 'ArrowDown' ? 1 : -1) + pendingOrders.length) % pendingOrders.length;
+              selectedOsId = pendingOrders[nextPos].id;
+              syncAmountDefaultsForOs(pendingOrders[nextPos]);
+              renderView();
+              mount.querySelector('.pdv-pending-card.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+            }
+          });
 
           mount.addEventListener('input', (e) => {
             const os = getSelectedOrder();
@@ -244,15 +302,29 @@
               clearTimeout(pendingTimer);
               pendingTimer = setTimeout(loadPendingOrders, 160);
             } else if (e.target.id === 'pdv-rec-amount') {
-              receiveAmount = Math.max(0, Math.min(roundMoney(os?.saldo_devedor || 0), roundMoney(e.target.value)));
-              global.CTI_PAYMENT_WIDGET.syncTarget(payState, receiveAmount);
-              confirmBtn.textContent = `Receber ${formatMoney(receiveAmount)}`;
+              receiveAmount = Math.max(0, Math.min(calcPendingSaldo(os), roundMoney(e.target.value)));
+              renderPayWidgetSlot(receiveAmount, os ? os.codigo_os : 'PDVBALCAO');
+              syncConfirmState();
+            } else if (e.target.id === 'pdv-pend-disc-val') {
+              pendDiscVal = pendDiscType === 'PERCENTUAL' ? Math.max(0, Number(e.target.value || 0)) : roundMoney(e.target.value);
+              receiveAmount = calcPendingSaldo(os);
+              const recInp = mount.querySelector('#pdv-rec-amount');
+              if (recInp) recInp.value = fmtInp(receiveAmount);
+              const lbl = mount.querySelector('#pdv-pend-saldo-lbl');
+              if (lbl) lbl.textContent = formatMoney(receiveAmount);
+              renderPayWidgetSlot(receiveAmount, os ? os.codigo_os : 'PDVBALCAO');
+              syncConfirmState();
             } else if (e.target.id === 'pdv-cat-search') {
               catalogSearch = e.target.value;
               clearTimeout(catalogTimer);
               catalogTimer = setTimeout(loadCatalog, 160);
             } else if (e.target.id === 'pdv-disc-val') {
               discountValue = discountType === 'PERCENTUAL' ? Math.max(0, Number(e.target.value || 0)) : roundMoney(e.target.value);
+              const tot = getCartTotals().total;
+              renderPayWidgetSlot(tot, 'PDVBALCAO');
+              syncConfirmState();
+            } else if (e.target.closest('#pdv-pay-widget-slot')) {
+              syncConfirmState();
             }
           });
 
@@ -260,6 +332,8 @@
             if (e.target.id === 'pdv-deliver-chk') deliverOnPay = e.target.checked;
             else if (e.target.id === 'pdv-sale-client') saleCustomerId = e.target.value;
             else if (e.target.id === 'pdv-rec-amount') renderView();
+            else if (e.target.id === 'pdv-pend-disc-type') { pendDiscType = e.target.value; pendDiscVal = 0; receiveAmount = calcPendingSaldo(getSelectedOrder()); renderView(); }
+            else if (e.target.id === 'pdv-pend-disc-val') renderView();
             else if (e.target.id === 'pdv-disc-type') { discountType = e.target.value; discountValue = 0; renderView(); }
             else if (e.target.id === 'pdv-disc-val') renderView();
           });
@@ -284,6 +358,7 @@
             if (tabBtn) {
               activeTab = tabBtn.getAttribute('data-pdv-tab');
               renderView();
+              if (activeTab === 'avulsa') ensureAvulsaAssets();
               return;
             }
 
@@ -295,22 +370,19 @@
               return;
             }
 
-            if (e.target.closest('#pdv-fill-total') && os) {
-              receiveAmount = roundMoney(os.saldo_devedor);
-              global.CTI_PAYMENT_WIDGET.syncTarget(payState, receiveAmount);
-              renderView();
-              return;
+            if (e.target.closest('#pdv-pend-disc-toggle') && os) { pendShowDisc = !pendShowDisc; renderView(); return; }
+            if (e.target.closest('#pdv-pend-disc10') && os) {
+              if (pendDiscType === 'PERCENTUAL' && Number(pendDiscVal) === 10) pendDiscVal = 0;
+              else { pendDiscType = 'PERCENTUAL'; pendDiscVal = 10; pendShowDisc = true; }
+              receiveAmount = calcPendingSaldo(os); renderView(); return;
             }
-
+            if (e.target.closest('#pdv-fill-total') && os) {
+              receiveAmount = calcPendingSaldo(os); global.CTI_PAYMENT_WIDGET.syncTarget(payState, receiveAmount); renderView(); return;
+            }
             if (e.target.closest('#pdv-disc-10-btn')) {
-              if (discountType === 'PERCENTUAL' && Number(discountValue) === 10) {
-                discountValue = 0;
-              } else {
-                discountType = 'PERCENTUAL';
-                discountValue = 10;
-              }
-              renderView();
-              return;
+              if (discountType === 'PERCENTUAL' && Number(discountValue) === 10) discountValue = 0;
+              else { discountType = 'PERCENTUAL'; discountValue = 10; }
+              renderView(); return;
             }
 
             if (e.target.closest('#pdv-add-manual')) {
@@ -333,7 +405,7 @@
               });
               const price = roundMoney(rawPrice || 0);
               if (price <= 0) return;
-              cart.push({ item_id: null, tipo: 'PRODUTO', dominio: 'OPTICA', descricao: desc, quantidade: 1, valor_unitario: price });
+              cart.push({ item_id: null, tipo: 'PRODUTO', dominio: activeDom, descricao: desc, quantidade: 1, valor_unitario: price });
               renderView();
               return;
             }
@@ -361,31 +433,22 @@
             const decBtn = e.target.closest('[data-cart-dec]');
             if (decBtn) {
               const idx = Number(decBtn.getAttribute('data-cart-dec'));
-              if (cart[idx].quantidade > 1) cart[idx].quantidade -= 1;
-              else cart.splice(idx, 1);
-              renderView();
-              return;
+              if (cart[idx].quantidade > 1) cart[idx].quantidade -= 1; else cart.splice(idx, 1);
+              renderView(); return;
             }
-
             const incBtn = e.target.closest('[data-cart-inc]');
-            if (incBtn) {
-              cart[Number(incBtn.getAttribute('data-cart-inc'))].quantidade += 1;
-              renderView();
-              return;
-            }
-
+            if (incBtn) { cart[Number(incBtn.getAttribute('data-cart-inc'))].quantidade += 1; renderView(); return; }
             const rmBtn = e.target.closest('[data-cart-rm]');
-            if (rmBtn) {
-              cart.splice(Number(rmBtn.getAttribute('data-cart-rm')), 1);
-              renderView();
-            }
+            if (rmBtn) { cart.splice(Number(rmBtn.getAttribute('data-cart-rm')), 1); renderView(); }
           });
         }
 
         async function loadPendingOrders() {
+          if (pendingAbort) pendingAbort.abort();
+          pendingAbort = new AbortController();
           try {
             const qs = pendingSearch ? `?search=${encodeURIComponent(pendingSearch)}` : '';
-            const res = await global.CTI_API.get(`/api/cash/pending-orders${qs}`);
+            const res = await global.CTI_API.get(`/api/cash/pending-orders${qs}`, { signal: pendingAbort.signal });
             pendingOrders = res.orders || [];
             if (pendingOrders.length > 0 && !pendingOrders.some((o) => o.id === selectedOsId)) {
               selectedOsId = pendingOrders[0].id;
@@ -393,17 +456,34 @@
             syncAmountDefaultsForOs(getSelectedOrder());
             renderView();
           } catch (err) {
+            if (err && err.name === 'AbortError') return;
             Toast.show(err.message, 'danger');
           }
         }
 
         async function loadCatalog() {
+          if (catalogAbort) catalogAbort.abort();
+          catalogAbort = new AbortController();
           try {
             const qs = catalogSearch ? `?search=${encodeURIComponent(catalogSearch)}&limit=12` : '?limit=12';
-            const res = await global.CTI_API.get(`/api/catalog/lookup${qs}`);
+            const res = await global.CTI_API.get(`/api/catalog/lookup${qs}`, { signal: catalogAbort.signal });
             catalogItems = res.itens || [];
+            catalogLoaded = true;
             renderView();
           } catch (_err) {}
+        }
+
+        function ensureAvulsaAssets() {
+          const jobs = [];
+          if (!catalogLoaded) jobs.push(loadCatalog());
+          if (!clientsLoaded) {
+            jobs.push(
+              global.CTI_API.get('/api/clients?limit=30')
+                .then((cls) => { customersList = cls.clients || []; clientsLoaded = true; renderView(); })
+                .catch(() => {})
+            );
+          }
+          if (jobs.length > 0) Promise.all(jobs);
         }
 
         win.querySelector('[data-pdv-close]').addEventListener('click', () => ctrl.close());
@@ -415,10 +495,15 @@
               const os = getSelectedOrder();
               if (!os) return;
               const target = roundMoney(receiveAmount);
-              const res = await global.CTI_API.post(`/api/cash/pdv/pay-order/${os.id}`, {
+              const payload = {
                 pagamentos: global.CTI_PAYMENT_WIDGET.buildPayload(payState, target),
                 entregar_agora: deliverOnPay
-              }, { idempotencyKey: idemKey });
+              };
+              if (Number(pendDiscVal) > 0) {
+                payload.desconto_tipo = pendDiscType;
+                payload.desconto_valor = pendDiscVal;
+              }
+              const res = await global.CTI_API.post(`/api/cash/pdv/pay-order/${os.id}`, payload, { idempotencyKey: idemKey });
               idemKey = newIdempotencyKey('pdv');
               cashOpen = true;
               const trocoMsg = res.troco_total > 0 ? ` | Troco: ${formatMoney(res.troco_total)}` : '';
@@ -451,16 +536,19 @@
           }
         });
 
-        Promise.all([
+        const initRequests = [
           global.CTI_API.get('/api/cash/dashboard'),
-          global.CTI_API.get('/api/cash/pending-orders'),
-          global.CTI_API.get('/api/catalog/lookup?limit=12'),
-          global.CTI_API.get('/api/clients?limit=30')
-        ]).then(([dash, pend, cat, cls]) => {
+          global.CTI_API.get('/api/cash/pending-orders')
+        ];
+        if (activeTab === 'avulsa') {
+          initRequests.push(global.CTI_API.get('/api/catalog/lookup?limit=12'));
+          initRequests.push(global.CTI_API.get('/api/clients?limit=30'));
+        }
+        Promise.all(initRequests).then(([dash, pend, cat, cls]) => {
           cashOpen = Boolean(dash.aberto);
           pendingOrders = pend.orders || [];
-          catalogItems = cat.itens || [];
-          customersList = cls.clients || [];
+          if (cat) { catalogItems = cat.itens || []; catalogLoaded = true; }
+          if (cls) { customersList = cls.clients || []; clientsLoaded = true; }
           if (!selectedOsId && pendingOrders[0]) selectedOsId = pendingOrders[0].id;
           syncAmountDefaultsForOs(getSelectedOrder());
           renderView();

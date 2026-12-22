@@ -64,7 +64,7 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
   - No celular (`< 768px`), a barra inferior fixa exibe obrigatoriamente **`Atendimento`, `Bancada`, `Clientes`, `Caixa`** + drawer **`Mais`** (nunca deixando o Caixa fora da barra principal).
   - O `Modo Gestao` (protegido por perfil ou PIN trocavel) acrescenta o bloco executivo na tela inicial e libera `BI & DRE`, `Catalogo & BOM`, `Contas a Pagar`, `Comissoes` (se ativo) e `Configuracoes` (Operadores/Auditoria, Rede LAN, Cofre/Nuvem, Impressora, IA Local, Atualizacoes e Diagnostico).
 - **Zero Beco Sem Saida, Zero Dialogos Nativos & Fluxos Completos:**
-  - Nenhum botao sem acao; todo estagio da FSM exibido em filtros ou indicadores (incluindo `AGUARDANDO_PECA`) deve ter transicao acionavel na interface.
+  - Nenhum botao sem acao; todo estagio ativo da FSM exibido na interface (`FILA`, `BANCADA`, `PRONTO`, `ENTREGUE` e saida `CANCELADA`) deve ter transicao acionavel (`AGUARDANDO_PECA` mantido apenas para compatibilidade de dados legados).
   - Proibido `alert()`, `confirm()` e `prompt()` nativos do browser (usar `ActionDialog`); formularios alterados sao protegidos por `DirtyFormGuard`; proibida classe `.btn` em `<input>`, `<select>` ou `<textarea>`.
 - **Operacao por Teclado & Impressao Direta:** modais centralizados com autofocus `< 50ms`, fechamento por `Esc`, atalhos de balcao (`F2`, `F3`, `F4`, `F6`, `F7`, `F8`, `F9`, `Ctrl+K`, `Ctrl+Y`, `Ctrl+Z`), busca global real no Spotlight e navegacao completa por teclado (`Seta Cima/Baixo`, `Enter`, `Esc`) em comboboxes inline, alem de impressao termica direta adaptavel (`80mm`/`76mm`/`58mm`/`50x30mm`/`A4`).
 - **5 Viewports Nativos & Paridade Mobile:** toda tela, tabela operacional e modal deve funcionar sem scroll horizontal ou esmagamento em **Celular** (`<768px`, com alvos `>= 44px` e `env(safe-area-inset-bottom)`), **Tablet** (`768-1024px`), **Monitor Quadrado** (`1024-1280px`), **Wide** (`1366-1920px`) e **Ultrawide** (`>1920px`, max `1680px` / Kanban `1960px`). Toda tabela com versao mobile (`.list-cards-mobile`) deve exibir também seu estado vazio no celular.
@@ -75,7 +75,7 @@ Este documento define as regras obrigatorias de arquitetura, seguranca, experien
 
 - **Zero B2B:** nao reintroduzir faturamento em lote ou convenios B2B.
 - **Dominio Opcional de Cutelaria:** `operation_mode` nasce em `OPTICAL_ONLY` (zero mencao a cutelaria na tela) e `partners_mode_enabled` nasce em `0` (Solo). O usuario ativa `HYBRID`/`CUTLERY_ONLY` ou Parceiros quando desejar.
-- **IA Estritamente Opcional & Local:** nao adicionar SDKs ou APIs de IA em nuvem obrigatorias. O modulo opcional aceita apenas endpoints locais (Ollama / OpenAI-compatible local) sem envio de PII.
+- **IA Estritamente Opcional & Zero PII:** nao adicionar SDKs ou APIs de IA em nuvem obrigatorias. O modulo opcional suporta endpoint local (Ollama / LM Studio) ou gateway externo opcional (Gemini / OpenAI-compatible) com chave selada apenas no servidor, enviando exclusivamente totais agregados e insights anonimizados (zero PII).
 - **Controle de Escopo (`INSIGHTS.md` & `DEVLOG.md`):** ideias fora do escopo da tarefa atual sao registradas de forma enxuta em `INSIGHTS.md` sem inflar a entrega corrente. Alteracoes concluidas sao registradas em `DEVLOG.md` (rotacionado ao atingir 180 linhas).
 
 ---

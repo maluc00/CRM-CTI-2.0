@@ -9,34 +9,35 @@
 
   const savedDashPrefs = global.CTI_SHELL_HELPERS?.loadLocalUiPrefs?.() || {};
   let activeDashTab = savedDashPrefs.activeDashTab === 'fechamento' ? 'fechamento' : 'fila';
-  let queueFilter = '';
-  let queuePage = 1;
-  let queuePageSize = 10;
-  let showHiddenToday = false;
-  let queueCollapsed = false;
-  let expandedIds = new Set();
-  let selectedQueueIdx = 0;
-  let lastDashboardData = null;
-  let searchTimer = null;
+  let queueFilter = '', queuePage = 1, queuePageSize = 10, showHiddenToday = false;
+  let queueCollapsed = Boolean(savedDashPrefs.queueCollapsed), expandedIds = new Set(), selectedQueueIdx = 0;
+  let lastDashboardData = null, searchTimer = null, pulseAbort = null, deliverLock = false;
 
-  function formatMoney(v) {
-    return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+  async function deliverOrderDirect(osObj, reloadFn, btn = null) {
+    if (!osObj || deliverLock) return;
+    if (Number(osObj.saldo_devedor) > 0.009) {
+      deliverLock = true;
+      setTimeout(() => { deliverLock = false; }, 600);
+      global.CTI_MODAL_OS_DETAIL.openSettlementModal(osObj, reloadFn);
+      return;
+    }
+    deliverLock = true;
+    if (btn) btn.disabled = true;
+    try {
+      await global.CTI_API.post(`/api/os/${osObj.id}/status`, { status: 'ENTREGUE' });
+      global.CTI_UI.Toast.show(`${osObj.codigo_os} entregue.`, 'ok');
+      reloadFn();
+    } catch (err) {
+      global.CTI_UI.Toast.show(err.message, 'danger');
+      if (btn) btn.disabled = false;
+    } finally {
+      deliverLock = false;
+    }
   }
 
-  function formatPct(v) {
-    return `${Number(v || 0).toFixed(1).replace('.', ',')}%`;
-  }
-
-  function formatDateBr(iso) {
-    return global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || '');
-  }
-
-  function formatOpenAge(dias) {
-    const d = Math.max(0, Number(dias || 0));
-    if (d === 0) return 'Aberta hoje';
-    if (d === 1) return 'Aberta há 1 dia';
-    return `Aberta há ${d} dias`;
-  }
+  const formatMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`);
+  const formatPct = (v) => `${Number(v || 0).toFixed(1).replace('.', ',')}%`;
+  const formatDateBr = (iso) => (global.CTI_FMT ? global.CTI_FMT.formatDateBr(iso) : (iso || ''));
 
   function renderExecutiveSection(exec, isMobile) {
     const { escapeHtml } = global.CTI_UI;
@@ -196,22 +197,22 @@
     return `
       ${subTabsHtml}
       <section class="dash-kpi-grid">
-        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa">
+        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa" data-dash-filter="FILA">
           <span class="eyebrow">Na Fila</span>
           <strong class="kpi-value mono">${k.na_fila || 0}</strong>
           <span class="kpi-foot">Aguardando iniciar na bancada</span>
         </button>
-        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa">
+        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa" data-dash-filter="PRODUCAO">
           <span class="eyebrow">Em Produção</span>
           <strong class="kpi-value mono">${emExecucao}</strong>
           <span class="kpi-foot">${emExecucao} ordem(ns) em bancada</span>
         </button>
-        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="whatsapp">
+        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="ativa" data-dash-filter="PRONTO">
           <span class="eyebrow">Prontos p/ Retirada</span>
           <strong class="kpi-value mono">${k.prontos_retirada || 0}</strong>
           <span class="kpi-foot">${k.prontos_sem_aviso_wpp || 0} sem aviso no WhatsApp</span>
         </button>
-        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="historico">
+        <button type="button" class="card kpi-card dash-kpi-btn" data-dash-nav="bancada" data-dash-tab="historico" data-dash-preset="today">
           <span class="eyebrow">Entregas Hoje</span>
           <strong class="kpi-value mono">${k.entregas_hoje || 0}</strong>
           <span class="kpi-foot">Finalizados em ${escapeHtml(formatDateBr(op.data_referencia) || '')}</span>
@@ -229,7 +230,7 @@
           </div>
           <div class="dash-queue-tools" style="flex-wrap:wrap;">
             ${!queueCollapsed ? `<input id="dash-queue-filter" class="form-control dash-queue-filter" type="search" placeholder="Filtrar fila... (/)" value="${escapeHtml(queueFilter)}" />` : ''}
-            ${hiddenCount > 0 ? `<button type="button" class="btn btn-sm ${showHiddenToday ? 'btn-accent' : ''}" id="dash-toggle-hidden" title="Mostrar ou ocultar ordens dispensadas hoje">${showHiddenToday ? `Ocultando: Não (${hiddenCount})` : `Ocultas hoje (${hiddenCount})`}</button>` : ''}
+            ${hiddenCount > 0 ? `<button type="button" class="btn btn-sm ${showHiddenToday ? 'btn-accent' : ''}" id="dash-toggle-hidden" title="Mostrar ou ocultar ordens dispensadas hoje">${showHiddenToday ? `Mostrando ocultas (${hiddenCount})` : `Ver ocultas (${hiddenCount})`}</button>` : ''}
             ${showHiddenToday && hiddenCount > 0 ? `<button type="button" class="btn btn-sm" id="dash-unhide-all">Restaurar todas</button>` : ''}
             <span class="badge mono">${qMeta.total} na fila</span>
             <button type="button" class="btn btn-accent btn-sm" id="dash-btn-nova-os"><span class="icon">${icon('plus')}</span><span>Nova OS</span><span class="kbd">F4</span></button>
@@ -263,6 +264,23 @@
       }
     });
 
+    rootEl.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' || !ev.target || ev.target.id !== 'dash-queue-filter') return;
+      const queue = lastDashboardData?.operational?.attention_queue || [];
+      const q = ev.target.value.trim().toLowerCase();
+      const exact = q ? queue.find((o) => String(o.codigo_os || '').toLowerCase() === q) : null;
+      const pick = exact || (queue.length === 1 ? queue[0] : null);
+      if (!pick) return;
+      ev.preventDefault();
+      if (expandedIds.has(pick.id)) {
+        global.CTI_MODAL_OS_DETAIL.open(pick.id, { onUpdated: getContext().reloadSilent });
+      } else {
+        expandedIds.add(pick.id);
+        const mount = rootEl.querySelector('#dash-queue-mount');
+        if (mount && global.CTI_DOM) global.CTI_DOM.morphHtml(mount, buildQueueHtml(queue));
+      }
+    });
+
     rootEl.addEventListener('click', async (ev) => {
       const { container, ctx, reloadSilent } = getContext();
       const { Toast } = global.CTI_UI;
@@ -281,8 +299,8 @@
 
       if (ev.target.closest('#dash-toggle-queue-panel')) {
         queueCollapsed = !queueCollapsed;
-        const mountParent = rootEl;
-        if (lastDashboardData && global.CTI_DOM) global.CTI_DOM.morphHtml(mountParent, renderHtml(lastDashboardData, ctx));
+        global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ queueCollapsed });
+        if (lastDashboardData && global.CTI_DOM) global.CTI_DOM.morphHtml(rootEl, renderHtml(lastDashboardData, ctx));
         return;
       }
 
@@ -379,8 +397,10 @@
       if (navBtn) {
         const targetRoute = navBtn.getAttribute('data-dash-nav');
         const targetTab = navBtn.getAttribute('data-dash-tab');
-        if (targetTab && global.CTI_STATE?.setState) {
-          global.CTI_STATE.setState({ navTabTarget: { route: targetRoute, tab: targetTab } });
+        const targetFilter = navBtn.getAttribute('data-dash-filter') || '';
+        const targetPreset = navBtn.getAttribute('data-dash-preset') || '';
+        if ((targetTab || targetFilter || targetPreset) && global.CTI_STATE?.state) {
+          global.CTI_STATE.state.navTabTarget = { route: targetRoute, tab: targetTab, filter: targetFilter, preset: targetPreset };
         }
         ctx.navigate(targetRoute);
         return;
@@ -424,20 +444,7 @@
       if (deliverBtn) {
         ev.stopPropagation();
         const osObj = queue.find((x) => x.id === Number(deliverBtn.getAttribute('data-dash-deliver')));
-        if (!osObj) return;
-        if (Number(osObj.saldo_devedor) > 0.009) {
-          global.CTI_MODAL_OS_DETAIL.openSettlementModal(osObj, reloadSilent);
-        } else {
-          deliverBtn.disabled = true;
-          try {
-            await global.CTI_API.post(`/api/os/${osObj.id}/status`, { status: 'ENTREGUE' });
-            Toast.show(`${osObj.codigo_os} entregue.`, 'ok');
-            reloadSilent();
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-            deliverBtn.disabled = false;
-          }
-        }
+        await deliverOrderDirect(osObj, reloadSilent, deliverBtn);
         return;
       }
 
@@ -485,6 +492,8 @@
     }
 
     try {
+      if (pulseAbort) pulseAbort.abort();
+      pulseAbort = new AbortController();
       const qs = new URLSearchParams({
         dominio: dom,
         page: String(queuePage),
@@ -492,7 +501,7 @@
         showHidden: showHiddenToday ? '1' : '0'
       });
       if (queueFilter.trim()) qs.set('search', queueFilter.trim());
-      const data = await global.CTI_API.get(`/api/dashboard/pulse?${qs.toString()}`);
+      const data = await global.CTI_API.get(`/api/dashboard/pulse?${qs.toString()}`, { signal: pulseAbort.signal });
       lastDashboardData = data;
       const qLen = (data?.operational?.attention_queue || []).length;
       if (data?.operational?.queue_meta?.page) queuePage = Number(data.operational.queue_meta.page);
@@ -515,6 +524,7 @@
       if (global.CTI_DOM) global.CTI_DOM.morphHtml(dashRoot, html, { scrollContainer: global });
       else dashRoot.innerHTML = html;
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
       Toast.show(err.message, 'danger');
       if (!existingRoot) {
         container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
@@ -569,14 +579,7 @@
       return true;
     }
     if (k === 'e' && cur.status === 'PRONTO') {
-      if (Number(cur.saldo_devedor) > 0.009) {
-        global.CTI_MODAL_OS_DETAIL.openSettlementModal(cur, () => dashRoot._dashCtx?.reloadSilent?.());
-      } else {
-        global.CTI_API.post(`/api/os/${cur.id}/status`, { status: 'ENTREGUE' }).then(() => {
-          global.CTI_UI.Toast.show(`${cur.codigo_os} entregue.`, 'ok');
-          dashRoot._dashCtx?.reloadSilent?.();
-        }).catch((err) => global.CTI_UI.Toast.show(err.message, 'danger'));
-      }
+      deliverOrderDirect(cur, () => dashRoot._dashCtx?.reloadSilent?.());
       return true;
     }
     return false;

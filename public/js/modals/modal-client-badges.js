@@ -156,6 +156,7 @@
           rulesList.querySelectorAll('.cli-rule-field').forEach((sel, idx) => {
             sel.addEventListener('change', () => {
               const field = sel.value;
+              draftRules = readRulesFromDom();
               const meta = FIELD_OPTIONS.find((f) => f.id === field) || FIELD_OPTIONS[0];
               draftRules[idx] = {
                 field,
@@ -198,6 +199,11 @@
             regras: readRulesFromDom(),
             ativo: true
           };
+          if (!payload.nome) {
+            Toast.show('Informe o nome da badge.', 'danger');
+            win.querySelector('#bdg-nome')?.focus();
+            return;
+          }
           saveBtn.disabled = true;
           try {
             if (isEdit) await global.CTI_API.put(`/api/clients/badges/${badge.id}`, payload);
@@ -284,12 +290,14 @@
             danger: true
           });
           if (!ok) return;
+          btn.disabled = true;
           try {
             await global.CTI_API.del(`/api/clients/badges/${btn.getAttribute('data-bdg-del')}`);
             Toast.show('Badge desativada.', 'ok');
             reload();
           } catch (err) {
             Toast.show(err.message, 'danger');
+            btn.disabled = false;
           }
         });
       }
@@ -297,12 +305,14 @@
         btn.addEventListener('click', async () => {
           const b = badges.find((x) => x.id === Number(btn.getAttribute('data-bdg-reactivate')));
           if (!b) return;
+          btn.disabled = true;
           try {
             await global.CTI_API.put(`/api/clients/badges/${b.id}`, { ...b, ativo: true });
             Toast.show('Badge reativada.', 'ok');
             reload();
           } catch (err) {
             Toast.show(err.message, 'danger');
+            btn.disabled = false;
           }
         });
       }

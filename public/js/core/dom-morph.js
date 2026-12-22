@@ -75,11 +75,14 @@
 
     if (target.nodeType !== 1) return;
 
-    syncAttributes(target, source);
-    if (target.hasAttribute('data-morph-skip')) {
-      syncFormElementState(target, source);
+    if (target.hasAttribute('data-morph-skip')) return;
+    if (target.tagName === 'TEXTAREA' && document.activeElement === target) {
+      syncAttributes(target, source);
+      target.disabled = source.disabled;
       return;
     }
+
+    syncAttributes(target, source);
 
     morphChildren(target, source);
     syncFormElementState(target, source);
@@ -139,18 +142,69 @@
     const tpl = document.createElement('template');
     tpl.innerHTML = String(html || '').trim();
 
-    const scrollTarget = opts.scrollContainer || container.closest('.modal-body') || container;
-    const savedScrollTop = scrollTarget ? scrollTarget.scrollTop : 0;
-
     if (container.childNodes.length === 0) {
       container.appendChild(tpl.content.cloneNode(true));
       return;
     }
 
+    const active = document.activeElement;
+    let prevActive = null;
+    let selStart = null;
+    let selEnd = null;
+    if (active && active !== container && container.contains(active)) {
+      prevActive = active;
+      if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
+        try {
+          if (typeof active.selectionStart === 'number' && typeof active.selectionEnd === 'number') {
+            selStart = active.selectionStart;
+            selEnd = active.selectionEnd;
+          }
+        } catch (_err) {}
+      }
+    }
+
+    const scrollTarget = opts.scrollContainer || container.closest?.('.modal-body') || container;
+    const savedScrollTop = scrollTarget && typeof scrollTarget.scrollTop === 'number' ? scrollTarget.scrollTop : null;
+    const savedScrollLeft = scrollTarget && typeof scrollTarget.scrollLeft === 'number' ? scrollTarget.scrollLeft : null;
+
+    const preservedScrolls = new Map();
+    if (typeof container.querySelectorAll === 'function') {
+      for (const el of container.querySelectorAll('[data-preserve-scroll]')) {
+        const key = getNodeKey(el);
+        if (key) {
+          preservedScrolls.set(key, {
+            top: typeof el.scrollTop === 'number' ? el.scrollTop : 0,
+            left: typeof el.scrollLeft === 'number' ? el.scrollLeft : 0
+          });
+        }
+      }
+    }
+
     morphChildren(container, tpl.content);
 
-    if (scrollTarget && typeof savedScrollTop === 'number') {
-      scrollTarget.scrollTop = savedScrollTop;
+    if (scrollTarget) {
+      if (savedScrollTop !== null) scrollTarget.scrollTop = savedScrollTop;
+      if (savedScrollLeft !== null) scrollTarget.scrollLeft = savedScrollLeft;
+    }
+
+    if (preservedScrolls.size > 0 && typeof container.querySelectorAll === 'function') {
+      for (const el of container.querySelectorAll('[data-preserve-scroll]')) {
+        const key = getNodeKey(el);
+        const saved = key ? preservedScrolls.get(key) : null;
+        if (saved) {
+          el.scrollTop = saved.top;
+          el.scrollLeft = saved.left;
+        }
+      }
+    }
+
+    if (prevActive && document.contains(prevActive) && document.activeElement !== prevActive) {
+      try {
+        prevActive.focus({ preventScroll: true });
+        if (selStart !== null && selEnd !== null && typeof prevActive.setSelectionRange === 'function') {
+          prevActive.setSelectionRange(selStart, selEnd);
+        }
+      } catch (_err) {}
     }
   }
 

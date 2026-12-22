@@ -10,6 +10,7 @@
   let currentPage = 1;
   let colsOpen = false;
   let movSearchTimer = null;
+  let movCtrl = null;
   let cachedCatalog = null;
   let cachedMovs = { items: [], total: 0, page: 1, pageSize: 20 };
 
@@ -43,7 +44,7 @@
 
   document.addEventListener('click', onOutsideColsClick);
 
-  async function renderCatalogView(container) {
+  async function renderCatalogView(container, opts = {}) {
     const { icon } = global.CTI_ICONS;
     const { escapeHtml, ActionDialog, Toast } = global.CTI_UI;
     const ctrl = global.CTI_CATALOG_CTRL;
@@ -58,6 +59,8 @@
     }
 
     const fetchMovements = async () => {
+      if (movCtrl) movCtrl.abort();
+      movCtrl = new AbortController();
       const sort = ctrl.getSort(prefs, 'kardex', 'criado_em', 'desc');
       const qs = new URLSearchParams({
         page: String(currentPage),
@@ -69,13 +72,21 @@
       });
       if (movDateFrom) qs.set('dateFrom', movDateFrom);
       if (movDateTo) qs.set('dateTo', movDateTo);
-      cachedMovs = await global.CTI_API.get(`/api/catalog/movements?${qs.toString()}`);
+      try {
+        cachedMovs = await global.CTI_API.get(`/api/catalog/movements?${qs.toString()}`, { signal: movCtrl.signal });
+        return true;
+      } catch (err) {
+        if (err && (err.name === 'AbortError' || err.isAbort)) return false;
+        Toast.show(err.message, 'danger');
+        return false;
+      }
     };
 
+    const skipCatalogFetch = Boolean(opts.useCache && cachedCatalog);
     if (!cachedCatalog) container.innerHTML = global.CTI_UI.renderViewSkeleton('Carregando Serviços & Estoque...');
 
     try {
-      cachedCatalog = await global.CTI_API.get('/api/catalog');
+      if (!skipCatalogFetch) cachedCatalog = await global.CTI_API.get('/api/catalog');
       if (currentTab === 'kardex') await fetchMovements();
     } catch (err) {
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
@@ -175,18 +186,19 @@
       for (const b of listSlot.querySelectorAll('[data-adj-cat]')) {
         b.addEventListener('click', async () => {
           const it = items.find((x) => x.id === Number(b.getAttribute('data-adj-cat')));
-          if (!it) return;
+          if (!it || b.disabled) return;
+          b.disabled = true;
           const nova = await ActionDialog.prompt({ title: `Ajustar ${it.nome_tecnico}`, label: `Nova quantidade (atual: ${it.estoque_atual} ${it.unidade})`, inputType: 'text', placeholder: 'Ex: 10 ou 2,5', minLength: 1 });
-          if (nova === null) return;
+          if (nova === null) { b.disabled = false; return; }
           const novaQtd = pQty(nova);
-          if (!Number.isFinite(novaQtd) || novaQtd < 0) { Toast.show('Quantidade inválida.', 'warning'); return; }
+          if (!Number.isFinite(novaQtd) || novaQtd < 0) { Toast.show('Quantidade inválida.', 'warning'); b.disabled = false; return; }
           const motivo = await ActionDialog.prompt({ title: 'Motivo do Ajuste', label: 'Justificativa (mín. 3 caracteres)', minLength: 3 });
-          if (!motivo) return;
+          if (!motivo) { b.disabled = false; return; }
           try {
             await global.CTI_API.post('/api/catalog/adjust', { item_id: it.id, nova_quantidade: novaQtd, motivo });
             Toast.show('Estoque ajustado.', 'ok');
             reload();
-          } catch (err) { Toast.show(err.message, 'danger'); }
+          } catch (err) { Toast.show(err.message, 'danger'); b.disabled = false; }
         });
       }
       for (const b of listSlot.querySelectorAll('[data-edit-combo]')) {
@@ -198,14 +210,15 @@
       for (const b of listSlot.querySelectorAll('[data-del-combo]')) {
         b.addEventListener('click', async () => {
           const c = combos.find((x) => x.id === Number(b.getAttribute('data-del-combo')));
-          if (!c) return;
+          if (!c || b.disabled) return;
+          b.disabled = true;
           const ok = await ActionDialog.confirm({ title: 'Desativar Combo', message: `Desativar "${c.nome}"?`, confirmLabel: 'Desativar', danger: true });
-          if (!ok) return;
+          if (!ok) { b.disabled = false; return; }
           try {
             await global.CTI_API.del(`/api/catalog/combos/${c.id}`);
             Toast.show('Combo desativado.', 'ok');
             reload();
-          } catch (err) { Toast.show(err.message, 'danger'); }
+          } catch (err) { Toast.show(err.message, 'danger'); b.disabled = false; }
         });
       }
     };
@@ -224,7 +237,9 @@
           <button type="button" class="module-tab-btn ${currentTab === 'kardex' ? 'active' : ''}" data-cat-tab="kardex">Movimentações (${k.totalMovimentacoes || 0})</button>
         </div>
         <div class="module-actions">
-          <span class="badge ${k.rupturas > 0 ? 'badge-warn' : 'badge-ok'} mono">Em falta: ${k.rupturas || 0}</span>
+          ${k.rupturas > 0
+            ? `<button type="button" class="badge badge-warn mono" id="btn-cat-ruptura" style="cursor:pointer;" title="Ver itens em falta">Em falta: ${k.rupturas}</button>`
+            : `<span class="badge badge-ok mono">Em falta: 0</span>`}
           <button type="button" class="btn" id="btn-cat-buy">Registrar Compra</button>
           <button type="button" class="btn" id="btn-cat-combo">+ Combo</button>
           <button type="button" class="btn btn-accent" id="btn-cat-new"><span class="icon">${icon('plus')}</span><span>Novo Item</span></button>
@@ -284,8 +299,22 @@
     const sellable = items.filter((i) => i.tipo !== 'INSUMO');
 
     for (const b of container.querySelectorAll('[data-cat-tab]')) {
-      b.addEventListener('click', () => { currentTab = b.getAttribute('data-cat-tab'); currentPage = 1; colsOpen = false; reload(); });
+      b.addEventListener('click', () => {
+        const nextTab = b.getAttribute('data-cat-tab');
+        if (!nextTab || nextTab === currentTab) return;
+        currentTab = nextTab;
+        currentPage = 1;
+        colsOpen = false;
+        renderCatalogView(container, { useCache: true });
+      });
     }
+    container.querySelector('#btn-cat-ruptura')?.addEventListener('click', () => {
+      currentTab = 'estoque';
+      estoqueFilter = 'RUPTURA';
+      currentPage = 1;
+      colsOpen = false;
+      renderCatalogView(container, { useCache: true });
+    });
     container.querySelector('#btn-cat-new').addEventListener('click', () => {
       global.CTI_MODAL_CATALOG_ITEM.open({ insumos, opMode: cachedCatalog.operation_mode, defaultTipo: currentTab === 'estoque' ? 'INSUMO' : 'SERVICO', onDone: reload });
     });

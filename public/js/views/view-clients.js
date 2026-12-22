@@ -60,6 +60,9 @@
   let currentPage = 1;
   let prefs = loadPrefs();
   let lastBadges = [];
+  let lastRows = [];
+  let activeLoadList = null;
+  let docPopoversBound = false;
 
   function formatMoney(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
@@ -271,11 +274,11 @@
       `;
     }
 
-    const listMount = container.querySelector('#cli-list-mount');
-    const badgeSel = container.querySelector('#cli-badge-select');
-    const pgMount = container.querySelector('#cli-pg-mount');
-
     async function loadList() {
+      const listMount = container.querySelector('#cli-list-mount');
+      const badgeSel = container.querySelector('#cli-badge-select');
+      const pgMount = container.querySelector('#cli-pg-mount');
+      if (!listMount) return;
       if (searchCtrl) searchCtrl.abort();
       searchCtrl = new AbortController();
       try {
@@ -290,6 +293,7 @@
 
         const res = await global.CTI_API.get(`/api/clients?${qs.toString()}`, { signal: searchCtrl.signal });
         const rows = res.clients || [];
+        lastRows = rows;
         lastBadges = res.badges || lastBadges;
         if (badgeSel) badgeSel.innerHTML = renderBadgeFilterOptions(lastBadges);
 
@@ -332,7 +336,12 @@
                       </div>
                     </td>
                     ${activeCols.map((col) => renderTableCell(c, col.id)).join('')}
-                    <td><button type="button" class="btn btn-sm" data-open-dossier="${c.id}">Prontuário</button></td>
+                    <td>
+                      <div class="module-actions" style="gap:6px;">
+                        <button type="button" class="btn btn-sm btn-accent" data-quick-os="${c.id}">+ OS</button>
+                        <button type="button" class="btn btn-sm" data-open-dossier="${c.id}">Prontuário</button>
+                      </div>
+                    </td>
                   </tr>
                 `;
                 }).join('')}
@@ -351,7 +360,8 @@
                 ${cardBadges.length ? `<div class="dos-hero-badges">${cardBadges.map((b) => global.CTI_CLIENT_BADGES.renderBadgePill(b)).join('')}</div>` : ''}
                 <p class="mono form-hint">${escapeHtml(c.telefone_formatado)} · ${c.total_os || 0} OS · ${escapeHtml(formatLastVisit(c.dias_sem_voltar))}</p>
                 <div class="list-card-actions">
-                  <button type="button" class="btn btn-sm btn-accent" data-open-dossier="${c.id}">Abrir Prontuário</button>
+                  <button type="button" class="btn btn-sm btn-accent" data-quick-os="${c.id}">+ OS</button>
+                  <button type="button" class="btn btn-sm" data-open-dossier="${c.id}">Prontuário</button>
                 </div>
               </article>
             `;
@@ -367,39 +377,73 @@
           });
         }
 
-        for (const el of listMount.querySelectorAll('[data-open-dossier]')) {
+        for (const el of listMount.querySelectorAll('[data-quick-os]')) {
           el.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            openClientDossierModal(Number(el.getAttribute('data-open-dossier')), loadList);
+            const id = Number(el.getAttribute('data-quick-os'));
+            const client = lastRows.find((r) => Number(r.id) === id);
+            if (client) global.CTI_MODAL_CHECKIN.open({ client, onCreated: () => activeLoadList?.() });
+          });
+        }
+
+        for (const el of listMount.querySelectorAll('[data-open-dossier]')) {
+          el.addEventListener('click', (ev) => {
+            if (ev.target && ev.target.closest && ev.target.closest('[data-quick-os]')) return;
+            ev.stopPropagation();
+            openClientDossierModal(Number(el.getAttribute('data-open-dossier')), () => activeLoadList?.());
           });
         }
       } catch (err) {
-        if (err.name === 'AbortError') return;
+        if (err && (err.name === 'AbortError' || err.isAbort)) return;
         listMount.innerHTML = `<p class="form-error">${escapeHtml(err.message)}</p>`;
       }
     }
 
-    if (pgMount && global.CTI_PAGINATION) {
-      global.CTI_PAGINATION.bind(pgMount, {
-        onPageChange: (p) => { currentPage = p; loadList(); },
+    activeLoadList = loadList;
+    const pgMountEl = container.querySelector('#cli-pg-mount');
+    if (pgMountEl && global.CTI_PAGINATION) {
+      global.CTI_PAGINATION.bind(pgMountEl, {
+        onPageChange: (p) => { currentPage = p; activeLoadList?.(); },
         onPageSizeChange: (sz) => {
           prefs.pageSize = sz;
           savePrefs(prefs);
           currentPage = 1;
-          loadList();
+          activeLoadList?.();
         }
+      });
+    }
+
+    if (!docPopoversBound) {
+      docPopoversBound = true;
+      document.addEventListener('click', (ev) => {
+        const azDet = document.getElementById('cli-az-details');
+        const colsDet = document.getElementById('cli-cols-details');
+        if (azDet?.open && !ev.target.closest('#cli-az-details')) azDet.open = false;
+        if (colsDet?.open && !ev.target.closest('#cli-cols-details')) colsDet.open = false;
       });
     }
 
     if (container.dataset.cliBound !== '1') {
       container.dataset.cliBound = '1';
+      container.addEventListener('toggle', (ev) => {
+        const t = ev.target;
+        if (!t || !t.open) return;
+        if (t.id === 'cli-az-details') {
+          const other = container.querySelector('#cli-cols-details');
+          if (other?.open) other.open = false;
+        } else if (t.id === 'cli-cols-details') {
+          const other = container.querySelector('#cli-az-details');
+          if (other?.open) other.open = false;
+        }
+      }, true);
+
       container.addEventListener('click', (ev) => {
         if (ev.target.closest('#btn-cli-new')) {
-          openNewClientModal(() => loadList());
+          openNewClientModal(() => activeLoadList?.());
           return;
         }
         if (ev.target.closest('#btn-cli-badges')) {
-          global.CTI_CLIENT_BADGES.openBadgesManagerModal(() => loadList());
+          global.CTI_CLIENT_BADGES.openBadgesManagerModal(() => activeLoadList?.());
           return;
         }
         if (ev.target.closest('#btn-cli-clear-letter')) {
@@ -408,25 +452,26 @@
           const summary = container.querySelector('#cli-az-details > summary');
           if (summary) summary.textContent = 'A–Z ▾';
           for (const b of container.querySelectorAll('[data-az]')) b.classList.toggle('is-active', b.getAttribute('data-az') === '');
-          loadList();
+          activeLoadList?.();
           return;
         }
         if (ev.target.closest('#btn-cli-clear-filter')) {
           currentSearch = ''; currentLetter = ''; currentBadge = ''; currentPage = 1;
           const inp = container.querySelector('#cli-search-input');
           if (inp) inp.value = '';
-          if (badgeSel) badgeSel.value = '';
+          const curBadgeSel = container.querySelector('#cli-badge-select');
+          if (curBadgeSel) curBadgeSel.value = '';
           const summary = container.querySelector('#cli-az-details > summary');
           if (summary) summary.textContent = 'A–Z ▾';
           for (const b of container.querySelectorAll('[data-az]')) b.classList.toggle('is-active', b.getAttribute('data-az') === '');
-          loadList();
+          activeLoadList?.();
           return;
         }
         const badgeBtn = ev.target.closest('[data-cli-badge]');
         if (badgeBtn) {
           currentBadge = badgeBtn.getAttribute('data-cli-badge');
           currentPage = 1;
-          loadList();
+          activeLoadList?.();
           return;
         }
         const azBtn = ev.target.closest('[data-az]');
@@ -440,7 +485,7 @@
             if (summary) summary.textContent = currentLetter ? `A–Z: ${currentLetter} ▾` : 'A–Z ▾';
             det.open = false;
           }
-          loadList();
+          activeLoadList?.();
         }
       });
 
@@ -448,21 +493,21 @@
         if (ev.target && ev.target.id === 'cli-badge-select') {
           currentBadge = ev.target.value;
           currentPage = 1;
-          loadList();
+          activeLoadList?.();
           return;
         }
         if (ev.target && ev.target.id === 'cli-sort-select') {
           prefs.sort = ev.target.value;
           savePrefs(prefs);
           currentPage = 1;
-          loadList();
+          activeLoadList?.();
           return;
         }
         if (ev.target && ev.target.hasAttribute('data-cli-col')) {
           const checked = [...container.querySelectorAll('[data-cli-col]:checked')].map((el) => el.getAttribute('data-cli-col'));
           prefs.columns = checked.length ? checked : ['telefone'];
           savePrefs(prefs);
-          loadList();
+          activeLoadList?.();
         }
       });
 
@@ -471,7 +516,7 @@
           currentSearch = ev.target.value.trim();
           currentPage = 1;
           clearTimeout(searchTimer);
-          searchTimer = setTimeout(() => loadList(), 160);
+          searchTimer = setTimeout(() => activeLoadList?.(), 160);
         }
       });
     }

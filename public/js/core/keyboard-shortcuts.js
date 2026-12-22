@@ -36,8 +36,8 @@
     bancada: [
       ['J / K ou ↓ / ↑', 'Selecionar OS no Kanban, Lista ou Cirúrgico'],
       ['Enter / Espaço', 'Abrir detalhes da OS selecionada'],
-      ['1 / 2 / 3 / 4', 'Mover: Na Fila / Produção / Pronto / Aguardando Peça'],
-      ['P / E', 'Imprimir / Entregar ou Quitar'],
+      ['1 / 2 / 3', 'Mover: Na Fila / Produção / Pronto'],
+      ['P / W / E', 'Imprimir / Comprovante WPP / Entregar ou Quitar'],
       ['V / F', 'Alternar Kanban-Lista / Modo Cirúrgico']
     ],
     clientes: [

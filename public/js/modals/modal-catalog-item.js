@@ -208,6 +208,7 @@
         const bomListEl = win.querySelector('#cat-bom-list');
         const bomCostEl = win.querySelector('#cat-bom-cost');
         const histBody = win.querySelector('#cat-hist-body');
+        const markFormDirty = () => win.querySelector('#cat-nome')?.dispatchEvent(new Event('input', { bubbles: true }));
 
         const renderBomList = () => {
           const totalCost = bomLines.reduce((acc, b) => acc + (b.quantidade * b.cmp), 0);
@@ -318,7 +319,7 @@
                 const webp = await global.CTI_WEBP.compressFileToWebP(file, 640, 0.78);
                 await global.CTI_API.post(`/api/catalog/items/${item.id}/photos`, { content_base64: webp, definir_ativa: true });
                 Toast.show('Foto adicionada e definida como ativa.', 'ok');
-                await loadHistory();
+                await loadHistory(true);
                 if (onDone) onDone();
               } catch (err) {
                 Toast.show(err.message, 'danger');
@@ -330,30 +331,35 @@
           }
           for (const b of histBody.querySelectorAll('[data-activate-photo]')) {
             b.addEventListener('click', async () => {
+              if (b.disabled) return;
+              b.disabled = true;
               try {
                 await global.CTI_API.post(`/api/catalog/items/${item.id}/photos/${b.getAttribute('data-activate-photo')}/activate`, {});
                 Toast.show('Foto ativa atualizada.', 'ok');
-                await loadHistory();
+                await loadHistory(true);
                 if (onDone) onDone();
-              } catch (err) { Toast.show(err.message, 'danger'); }
+              } catch (err) { Toast.show(err.message, 'danger'); b.disabled = false; }
             });
           }
           for (const b of histBody.querySelectorAll('[data-delete-photo]')) {
             b.addEventListener('click', async () => {
+              if (b.disabled) return;
               const ok = await ActionDialog.confirm({ title: 'Excluir Foto', message: 'Remover esta foto do item?', confirmLabel: 'Excluir', danger: true });
               if (!ok) return;
+              b.disabled = true;
               try {
                 await global.CTI_API.del(`/api/catalog/items/${item.id}/photos/${b.getAttribute('data-delete-photo')}`);
                 Toast.show('Foto removida.', 'ok');
-                await loadHistory();
+                await loadHistory(true);
                 if (onDone) onDone();
-              } catch (err) { Toast.show(err.message, 'danger'); }
+              } catch (err) { Toast.show(err.message, 'danger'); b.disabled = false; }
             });
           }
         };
 
-        const loadHistory = async () => {
+        const loadHistory = async (force = false) => {
           if (!isEdit) return;
+          if (!force && historyData) { renderHistoryPane(historyData); return; }
           try {
             historyData = await global.CTI_API.get(`/api/catalog/items/${item.id}/history`);
             renderHistoryPane(historyData);
@@ -371,7 +377,7 @@
             p.style.display = p.getAttribute('data-item-pane') === tab ? '' : 'none';
           }
           saveBtn.style.display = tab === 'editar' ? '' : 'none';
-          if (tab === 'historico') loadHistory();
+          if (tab === 'historico' && !historyData) loadHistory();
         };
 
         for (const b of win.querySelectorAll('[data-item-tab]')) {
@@ -401,7 +407,7 @@
             if (idx >= 0) bomLines[idx].quantidade += 1;
             else bomLines.push({ insumo_id: ins.id, nome: ins.nome_tecnico, unidade: ins.unidade, cmp: Number(ins.custo_medio_ponderado || 0), quantidade: 1 });
             renderBomList();
-            ctrl.markDirty?.();
+            markFormDirty();
           }
         });
 
@@ -421,6 +427,7 @@
           if (!rm) return;
           bomLines.splice(Number(rm.getAttribute('data-bom-rm')), 1);
           renderBomList();
+          markFormDirty();
         });
 
         win.querySelector('#cat-edit-photo-file').addEventListener('change', async (ev) => {
@@ -429,7 +436,7 @@
           try {
             pendingPhotoBase64 = await global.CTI_WEBP.compressFileToWebP(file, 640, 0.78);
             win.querySelector('#cat-edit-photo-prev').innerHTML = `<img src="${pendingPhotoBase64}" class="cat-card-photo" alt="Prévia" />`;
-            ctrl.markDirty?.();
+            markFormDirty();
           } catch (err) { Toast.show(err.message, 'danger'); }
         });
 
@@ -482,16 +489,19 @@
           }
         };
 
-        win.querySelector('[data-cat-del]')?.addEventListener('click', async () => {
+        win.querySelector('[data-cat-del]')?.addEventListener('click', async (ev) => {
+          const delBtn = ev.currentTarget;
+          if (delBtn.disabled) return;
           const ok = await ActionDialog.confirm({ title: 'Desativar Item', message: `Desativar "${item.nome_tecnico}" da listagem? O histórico será mantido.`, confirmLabel: 'Desativar', danger: true });
           if (!ok) return;
+          delBtn.disabled = true;
           try {
             await global.CTI_API.del(`/api/catalog/items/${item.id}`);
             ctrl.markClean();
             ctrl.close();
             Toast.show('Item desativado.', 'ok');
             if (onDone) onDone();
-          } catch (err) { Toast.show(err.message, 'danger'); }
+          } catch (err) { Toast.show(err.message, 'danger'); delBtn.disabled = false; }
         });
 
         win.querySelector('[data-cat-cancel]').addEventListener('click', () => ModalManager.closeTop());

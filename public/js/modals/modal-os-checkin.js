@@ -3,12 +3,11 @@
 
   const formatMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`);
   const pMoney = (v) => (global.CTI_FMT ? global.CTI_FMT.parseMoney(v) : Number(v || 0) || 0);
-  const fmtInp = (v) => (Number(v || 0) > 0 && global.CTI_FMT ? global.CTI_FMT.formatMoneyInput(v) : '');
 
-  async function open(initialOpts = {}) {
-    const { ModalManager, escapeHtml, Toast, ActionDialog } = global.CTI_UI;
-    const { icon } = global.CTI_ICONS;
+  function open(initialOpts = {}) {
+    const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     const { state } = global.CTI_STATE;
+    const parts = global.CTI_CHECKIN_PARTS;
     let idemKey = global.CTI_API.newIdempotencyKey('os-create');
 
     const defaultDom = state.settings?.operation_mode === 'CUTLERY_ONLY' ? 'CUTELARIA' : 'OPTICA';
@@ -21,46 +20,80 @@
     let selectedLocais = [];
     let selectedLentes = [];
 
-    let catalogItems = [];
-    let matAttrs = { attributes: [] };
-    let locAttrs = { attributes: [] };
-    async function loadDomainAssets(dom) {
-      const [catData, mats, locs] = await Promise.all([
-        global.CTI_API.get(`/api/catalog/lookup?dominio=${encodeURIComponent(dom)}&limit=30`),
-        global.CTI_API.get(`/api/catalog/attributes?categoria=MATERIAL&dominio=${encodeURIComponent(dom)}`),
-        global.CTI_API.get(`/api/catalog/attributes?categoria=LOCAL_AVARIA&dominio=${encodeURIComponent(dom)}`)
-      ]);
-      catalogItems = [
-        ...(catData.itens || []).map((i) => ({ value: `I:${i.id}`, label: `${i.abreviacao_balcao} - ${i.nome_tecnico}`, meta: formatMoney(i.preco_venda), raw: i, kind: 'ITEM' })),
-        ...(catData.combos || []).map((c) => ({ value: `C:${c.id}`, label: `[Combo] ${c.nome}`, meta: formatMoney(c.preco_combo), raw: c, kind: 'COMBO' }))
-      ];
-      matAttrs = mats;
-      locAttrs = locs;
-    }
-    const [, lenAttrs, nextCodeRes] = await Promise.all([
-      loadDomainAssets(dominio),
-      global.CTI_API.get('/api/catalog/attributes?categoria=ESTADO_LENTE&dominio=OPTICA'),
-      global.CTI_API.get('/api/os/next-code')
-    ]);
+    let catalogItems = parts.getCachedCatalog(dominio) || [];
+    let matAttrs = parts.getCachedAttr('MATERIAL', dominio) || { attributes: [] };
+    let locAttrs = parts.getCachedAttr('LOCAL_AVARIA', dominio) || { attributes: [] };
+    let lenAttrs = parts.getCachedAttr('ESTADO_LENTE', 'OPTICA') || { attributes: [] };
+    let fullAttrsLoadedDom = null, isClosed = false, lookupTimer = null, lookupAbort = null, lastLookedDigits = '', lastLookupData = null, docKeyHandler = null;
 
     ModalManager.open({
       size: 'lg',
-      title: `Nova Ordem de Serviço (${nextCodeRes.codigo_os || 'Nova'})`,
+      title: 'Nova Ordem de Serviço (Carregando...)',
       subtitle: 'Entrada rápida de balcão com Spotlight e revelação progressiva',
       guardDirty: true,
       bodyHtml: `<div id="checkin-mount"></div>`,
-      footerHtml: `<button type="button" class="btn" data-chk-cancel>Cancelar</button><button type="button" class="btn btn-accent" data-chk-save>Salvar Ordem de Serviço</button>`,
+      footerHtml: `
+        <button type="button" class="btn" data-chk-cancel>Cancelar</button>
+        <button type="button" class="btn btn-sm" data-chk-save-new title="Salvar e abrir nova OS (Ctrl+Shift+Enter)">Salvar e Nova</button>
+        <button type="button" class="btn btn-accent" data-chk-save title="Salvar Ordem de Serviço (Ctrl+Enter)">Salvar Ordem de Serviço</button>
+      `,
+      onClose: () => {
+        isClosed = true;
+        clearTimeout(lookupTimer);
+        if (lookupAbort) lookupAbort.abort();
+        if (docKeyHandler) { document.removeEventListener('keydown', docKeyHandler, true); docKeyHandler = null; }
+      },
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#checkin-mount');
+        const titleEl = win.querySelector('.modal-title');
         const saveBtn = win.querySelector('[data-chk-save]');
+        const saveNewBtn = win.querySelector('[data-chk-save-new]');
+        const DEFAULT_SAVE_TXT = 'Salvar Ordem de Serviço';
         let avulso = false, payMode = 'RETIRADA', payValue = 0, lastFrame = null;
         const payWidgetState = global.CTI_PAYMENT_WIDGET ? global.CTI_PAYMENT_WIDGET.createState(0) : null;
         let discType = 'VALOR', discVal = 0, courtesy = false, sendBench = true;
-        let printOnSave = Boolean(state.settings?.printer_config?.auto_print_os), shareWppImg = true;
+        let printOnSave = Boolean(state.settings?.printer_config?.auto_print_os);
+        let shareWppImg = parts.loadShareWppPref();
         let phoneVal = global.CTI_FMT ? global.CTI_FMT.maskPhoneBr(selectedClient?.telefone_formatado || selectedClient?.telefone_e164 || '') : (selectedClient?.telefone_formatado || selectedClient?.telefone_e164 || '');
         let nomeVal = selectedClient?.nome || '', marcaVal = '', materialVal = '', medidaVal = '', localizadorVal = '';
         let tipoLenteVal = 'N/A', slaVal = 'PADRAO', coletaEntrega = false, taxaEntrega = 0, obsVal = '';
+        let showQuickObs = false, showDiscount = false, newItemOpen = false, newItemName = '', newItemPrice = '';
         let warranties = [], itemSpotCtrl = null, matSpotCtrl = null;
+
+        async function loadCatalogFor(dom) {
+          try {
+            const items = await parts.fetchCatalog(dom);
+            if (isClosed || dom !== dominio) return;
+            catalogItems = items;
+            itemSpotCtrl?.setItems(catalogItems);
+            render();
+          } catch (_err) {}
+        }
+
+        async function ensureFullAttrs(dom) {
+          if (fullAttrsLoadedDom === dom && matAttrs.attributes?.length && locAttrs.attributes?.length) return;
+          try {
+            const [mats, locs, lens] = await Promise.all([
+              parts.fetchAttr('MATERIAL', dom),
+              parts.fetchAttr('LOCAL_AVARIA', dom),
+              dom === 'OPTICA' ? parts.fetchAttr('ESTADO_LENTE', 'OPTICA') : Promise.resolve(lenAttrs)
+            ]);
+            if (isClosed || dom !== dominio) return;
+            matAttrs = mats;
+            locAttrs = locs;
+            if (dom === 'OPTICA') lenAttrs = lens;
+            fullAttrsLoadedDom = dom;
+            matSpotCtrl?.setItems((matAttrs.attributes || []).map((a) => ({ value: a.valor, label: a.valor })));
+            render();
+          } catch (_err) {}
+        }
+
+        global.CTI_API.get('/api/os/next-code')
+          .then((r) => { if (!isClosed && titleEl) titleEl.textContent = `Nova Ordem de Serviço (${r?.codigo_os || 'Nova'})`; })
+          .catch(() => { if (!isClosed && titleEl) titleEl.textContent = 'Nova Ordem de Serviço'; });
+
+        if (catalogItems.length === 0) loadCatalogFor(dominio);
+        if (mode === 'COMPLETO') ensureFullAttrs(dominio);
 
         function calcTotals() {
           const sub = cart.reduce((acc, it) => acc + Number(it.valor_unitario) * Number(it.quantidade), 0);
@@ -95,66 +128,126 @@
           if (payWidgetState && global.CTI_PAYMENT_WIDGET) global.CTI_PAYMENT_WIDGET.syncTarget(payWidgetState, paidNow);
         }
 
-        function renderCartHtml() {
-          if (cart.length === 0) return '<p class="form-hint">Use o Spotlight acima para adicionar serviços ou produtos.</p>';
-          return cart.map((c, idx) => `
-            <div class="cart-line">
-              <div class="cart-line-meta">
-                <strong>${escapeHtml(c.descricao)}</strong>
-                <div class="form-hint mono">${formatMoney(c.valor_unitario)} cada</div>
-              </div>
-              <div class="cart-line-controls">
-                <input type="number" class="form-control mono" style="width:74px;" min="1" step="1" value="${c.quantidade}" data-cart-qty="${idx}" />
-                <span class="mono"><strong>${formatMoney(c.valor_unitario * c.quantidade)}</strong></span>
-                <button type="button" class="btn btn-sm btn-ghost btn-icon" data-cart-del="${idx}" aria-label="Remover item"><span class="icon">${icon('close')}</span></button>
-              </div>
-            </div>
-          `).join('');
+        function focusItemSpotlightIfSafe() {
+          const active = document.activeElement;
+          if (!active || active === document.body || active.id === 'chk-client-phone' || active.id === 'chk-client-nome') {
+            setTimeout(() => { if (!isClosed) itemSpotCtrl?.getInput()?.focus(); }, 15);
+          }
         }
 
-        async function lookupPhone(raw) {
+        function addCatalogPickedToCart(picked) {
+          if (!picked || !picked.raw) return;
+          const raw = picked.raw;
+          const isCombo = picked.kind === 'COMBO';
+          const existing = cart.find((c) => (isCombo ? c.combo_id === raw.id : c.item_id === raw.id));
+          if (existing) {
+            existing.quantidade = Number(existing.quantidade || 1) + 1;
+          } else {
+            cart.push({
+              item_id: isCombo ? null : raw.id,
+              combo_id: isCombo ? raw.id : null,
+              tipo: isCombo ? 'COMBO' : raw.tipo,
+              dominio: raw.dominio === 'AMBOS' ? dominio : raw.dominio,
+              descricao: isCombo ? raw.nome : raw.nome_tecnico,
+              quantidade: 1,
+              valor_unitario: isCombo ? Number(raw.preco_combo || 0) : Number(raw.preco_venda || 0)
+            });
+          }
+          render();
+        }
+
+        function clearSelectedClientDom() {
+          selectedClient = null;
+          lastFrame = null;
+          warranties = [];
+          nomeVal = '';
+          const nomeEl = mount.querySelector('#chk-client-nome');
+          if (nomeEl) { nomeEl.value = ''; nomeEl.readOnly = false; nomeEl.style.background = ''; nomeEl.style.cursor = ''; }
+          mount.querySelector('#chk-client-badge')?.remove();
+          mount.querySelector('#chk-unlock-client')?.remove();
+          mount.querySelector('#chk-use-last-frame')?.remove();
+          const warnBox = mount.querySelector('#chk-warranty-box');
+          if (warnBox) { warnBox.classList.add('hidden'); warnBox.innerHTML = ''; }
+        }
+
+        function applyWarrantyBox() {
+          const warnBox = mount.querySelector('#chk-warranty-box');
+          if (!warnBox) return;
+          warnBox.classList.toggle('hidden', warranties.length === 0);
+          if (warranties.length > 0) {
+            warnBox.innerHTML = `<span>Garantia ativa: ${escapeHtml(warranties[0].codigo_os)} (${escapeHtml(warranties[0].marca_modelo || 'serviço recente')})</span>`;
+          }
+        }
+
+        function scheduleLookupPhone(raw, { immediate = false, skipClientRender = false } = {}) {
+          clearTimeout(lookupTimer);
           const digits = String(raw || '').replace(/\D/g, '');
           if (digits.length < 8) return;
-          try {
-            const res = await global.CTI_API.get(`/api/clients/lookup-phone?telefone=${encodeURIComponent(raw)}`);
-            warranties = res.active_warranties || [];
-            lastFrame = res.last_frame || null;
-            if (res.client) {
-              selectedClient = res.client;
-              nomeVal = res.client.nome;
-              render();
+
+          const runLookup = async () => {
+            if (isClosed) return;
+            if (digits === lastLookedDigits && lastLookupData) {
+              warranties = lastLookupData.active_warranties || [];
+              lastFrame = lastLookupData.last_frame || null;
+              applyWarrantyBox();
               return;
             }
-            if (selectedClient) { selectedClient = null; render(); return; }
-            const warnBox = mount.querySelector('#chk-warranty-box');
-            if (warnBox) {
-              warnBox.classList.toggle('hidden', warranties.length === 0);
-              if (warranties.length > 0) warnBox.innerHTML = `<span>Garantia ativa: ${escapeHtml(warranties[0].codigo_os)} (${escapeHtml(warranties[0].marca_modelo || 'serviço recente')})</span>`;
-            }
-          } catch (_err) {}
+            if (lookupAbort) lookupAbort.abort();
+            lookupAbort = new AbortController();
+            try {
+              const res = await global.CTI_API.get(`/api/clients/lookup-phone?telefone=${encodeURIComponent(raw)}`, { signal: lookupAbort.signal });
+              if (isClosed) return;
+              lastLookedDigits = digits;
+              lastLookupData = res;
+              warranties = res.active_warranties || [];
+              lastFrame = res.last_frame || null;
+              if (res.client) {
+                const alreadySame = selectedClient && selectedClient.id === res.client.id;
+                selectedClient = res.client;
+                nomeVal = res.client.nome;
+                if (!skipClientRender && !alreadySame) render();
+                else applyWarrantyBox();
+                focusItemSpotlightIfSafe();
+                return;
+              }
+              if (selectedClient && !skipClientRender) {
+                clearSelectedClientDom();
+                render();
+                return;
+              }
+              applyWarrantyBox();
+            } catch (_err) {}
+          };
+
+          if (immediate) runLookup();
+          else lookupTimer = setTimeout(runLookup, 180);
         }
 
-        async function openQuickNewItem() {
-          const nome = await ActionDialog.prompt({ title: 'Novo Item Rápido', label: 'Nome do serviço ou produto', minLength: 2, confirmLabel: 'Próximo' });
-          if (!nome) return;
-          const precoStr = await ActionDialog.prompt({ title: 'Preço de Venda', label: `Valor para "${nome}"`, inputType: 'text', inputMode: 'decimal', mask: 'money', placeholder: '0,00', confirmLabel: 'Criar e Adicionar' });
-          if (precoStr === null) return;
-          const preco = pMoney(precoStr);
+        async function submitQuickNewItem() {
+          const nameEl = mount.querySelector('#chk-new-item-name');
+          const priceEl = mount.querySelector('#chk-new-item-price');
+          const nome = String(nameEl?.value || '').trim();
+          const preco = pMoney(priceEl?.value || '0');
+          if (nome.length < 2) {
+            Toast.show('Informe o nome do item (mínimo 2 letras).', 'danger');
+            nameEl?.focus();
+            return;
+          }
+          const btn = mount.querySelector('#btn-new-item-save');
+          if (btn) btn.disabled = true;
           try {
-            const res = await global.CTI_API.post('/api/catalog/quick-item', {
-              nome_tecnico: nome,
-              abreviacao_balcao: nome.slice(0, 28),
-              preco_venda: preco,
-              dominio
-            });
+            const res = await global.CTI_API.post('/api/catalog/quick-item', { nome_tecnico: nome, abreviacao_balcao: nome.slice(0, 28), preco_venda: preco, dominio });
             const item = res.item;
-            catalogItems.unshift({ value: `I:${item.id}`, label: `${item.abreviacao_balcao} - ${item.nome_tecnico}`, meta: formatMoney(item.preco_venda), raw: item, kind: 'ITEM' });
+            catalogItems.unshift(parts.putCatalogItem(dominio, item));
             itemSpotCtrl?.setItems(catalogItems);
+            newItemOpen = false; newItemName = ''; newItemPrice = '';
             cart.push({ item_id: item.id, combo_id: null, tipo: item.tipo, dominio: item.dominio, descricao: item.nome_tecnico, quantidade: 1, valor_unitario: item.preco_venda });
             render();
             Toast.show('Item adicionado ao catálogo e na OS.', 'ok');
+            itemSpotCtrl?.getInput()?.focus();
           } catch (err) {
             Toast.show(err.message, 'danger');
+            if (btn) btn.disabled = false;
           }
         }
 
@@ -166,20 +259,9 @@
             itemSpotCtrl = global.CTI_SPOTLIGHT.createSpotlightSelect(spotEl, {
               items: catalogItems,
               placeholder: 'Buscar serviço, produto ou combo...',
-              onSelect: (picked) => {
-                const raw = picked.raw;
-                cart.push({
-                  item_id: picked.kind === 'ITEM' ? raw.id : null,
-                  combo_id: picked.kind === 'COMBO' ? raw.id : null,
-                  tipo: picked.kind === 'COMBO' ? 'COMBO' : raw.tipo,
-                  dominio: raw.dominio === 'AMBOS' ? dominio : raw.dominio,
-                  descricao: picked.kind === 'COMBO' ? raw.nome : raw.nome_tecnico,
-                  quantidade: 1,
-                  valor_unitario: picked.kind === 'COMBO' ? raw.preco_combo : raw.preco_venda
-                });
-                if (itemSpotCtrl?.getInput()) itemSpotCtrl.getInput().value = '';
-                render();
-              }
+              keepFocusOnSelect: true,
+              clearOnSelect: true,
+              onSelect: (picked) => addCatalogPickedToCart(picked)
             });
           }
 
@@ -194,6 +276,7 @@
               onSelect: (p) => { materialVal = p.value; },
               onCreate: async (term) => {
                 await global.CTI_API.post('/api/catalog/attributes', { categoria: 'MATERIAL', dominio, valor: term });
+                parts.invalidateAttr('MATERIAL', dominio);
                 materialVal = term;
                 return { value: term, label: term };
               }
@@ -206,206 +289,33 @@
         function render() {
           const isHybrid = state.settings?.operation_mode === 'HYBRID';
           const { total } = calcTotals();
+          const discExpanded = mode !== 'EXPRESS' || showDiscount || Number(discVal) > 0 || courtesy;
 
-          const html = `
-            <div style="display:flex; flex-direction:column; gap:14px;">
-              <div class="module-actions" style="justify-content:space-between;">
-                <div class="segmented">
-                  <button type="button" class="segmented-btn ${mode === 'EXPRESS' ? 'is-active' : ''}" data-chk-mode="EXPRESS">Express</button>
-                  <button type="button" class="segmented-btn ${mode === 'COMPLETO' ? 'is-active' : ''}" data-chk-mode="COMPLETO">Completo</button>
-                  <button type="button" class="segmented-btn ${mode === 'LOTE' ? 'is-active' : ''}" data-chk-mode="LOTE">Lote Rápido</button>
+          const bodyContent = mode === 'LOTE'
+            ? parts.renderBatchModeHtml(batchRows)
+            : `
+              ${parts.renderClientBlockHtml({ selectedClient, avulso, phoneVal, nomeVal, lastFrame, warranties })}
+              <div class="form-group">
+                <div class="list-card-top">
+                  <label class="form-label">Adicionar Serviço, Produto ou Combo (Spotlight)</label>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-inline-catalog">+ Novo Item</button>
                 </div>
-                ${isHybrid ? `
-                  <div class="segmented">
-                    <button type="button" class="segmented-btn ${dominio === 'OPTICA' ? 'is-active' : ''}" data-chk-dom="OPTICA">Óptica</button>
-                    <button type="button" class="segmented-btn ${dominio === 'CUTELARIA' ? 'is-active' : ''}" data-chk-dom="CUTELARIA">Cutelaria</button>
-                  </div>
-                ` : ''}
+                ${parts.renderQuickNewItemHtml(newItemOpen, newItemName, newItemPrice)}
+                ${parts.renderQuickChipsHtml(catalogItems)}
+                <div id="chk-item-spotlight" data-morph-skip="true"></div>
               </div>
+              <div class="cart-list" id="chk-cart-list">${parts.renderCartHtml(cart)}</div>
+              ${mode === 'EXPRESS'
+                ? parts.renderExpressQuickBarHtml({ showQuickObs, obsVal, pendingPhotos })
+                : parts.renderFullDetailsHtml({
+                    dominio, marcaVal, medidaVal, localizadorVal, locAttrs, lenAttrs,
+                    selectedLocais, selectedLentes, tipoLenteVal, slaVal, obsVal,
+                    pendingPhotos, coletaEntrega, taxaEntrega
+                  })}
+              ${parts.renderPaymentBlockHtml({ payMode, payValue, discExpanded, discType, discVal, courtesy, sendBench, printOnSave, shareWppImg, avulso, total })}
+            `;
 
-              ${mode === 'LOTE' ? `
-                <p class="form-hint">Planilha express para entradas rápidas já quitadas/entregues no balcão.</p>
-                <div class="cart-list" id="chk-batch-list">
-                  ${batchRows.map((r, i) => `
-                    <div class="cart-line">
-                      <input type="text" class="form-control" placeholder="Serviço / peça" value="${escapeHtml(r.descricao)}" data-batch-desc="${i}" />
-                      <input type="number" class="form-control mono" style="width:76px;" min="1" value="${r.quantidade}" data-batch-qty="${i}" />
-                      <input type="text" inputmode="decimal" data-mask="money" class="form-control mono" style="width:96px;" placeholder="0,00" value="${escapeHtml(fmtInp(r.valor_unitario))}" data-batch-val="${i}" />
-                    </div>
-                  `).join('')}
-                </div>
-                <div class="module-actions" style="justify-content:space-between;">
-                  <button type="button" class="btn btn-sm" id="btn-add-batch-row">+ Linha</button>
-                  <div class="form-group" style="width:180px;">
-                    <select id="chk-batch-pay" class="form-select">
-                      <option value="PIX">PIX</option>
-                      <option value="ESPECIE">Espécie</option>
-                      <option value="CARTAO_DEBITO">Débito</option>
-                      <option value="CARTAO_CREDITO">Crédito</option>
-                    </select>
-                  </div>
-                </div>
-              ` : `
-                <div class="grid-2">
-                  <div class="form-group">
-                    <label class="form-label" for="chk-client-phone">WhatsApp / Telefone</label>
-                    <input id="chk-client-phone" class="form-control mono" type="tel" inputmode="tel" maxlength="16" data-mask="phone" autocomplete="off" placeholder="(11) 99999-9999" value="${escapeHtml(phoneVal)}" ${avulso ? 'disabled' : ''} data-autofocus />
-                  </div>
-                  <div class="form-group">
-                    <label class="form-label" for="chk-client-nome">Nome do Cliente ${selectedClient && !avulso ? '<span class="badge badge-accent" style="margin-left:6px;">Cadastrado</span>' : ''}</label>
-                    <input id="chk-client-nome" class="form-control" type="text" placeholder="Nome completo" value="${escapeHtml(nomeVal)}" ${avulso ? 'disabled' : ''} ${selectedClient && !avulso ? 'readonly style="background:var(--bg-subtle); cursor:not-allowed;"' : ''} />
-                  </div>
-                </div>
-                <div class="module-actions" style="justify-content:space-between; flex-wrap:wrap;">
-                  <div class="module-actions" style="gap:6px;">
-                    <label class="chip-btn ${avulso ? 'is-active' : ''}" style="display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" id="chk-avulso" ${avulso ? 'checked' : ''} style="display:none;" /><span>Atendimento Avulso</span></label>
-                    ${selectedClient && !avulso ? `<button type="button" class="btn btn-sm btn-ghost" id="chk-unlock-client">Trocar cliente</button>` : ''}
-                    ${selectedClient && !avulso && lastFrame ? `<button type="button" class="btn btn-sm" id="chk-use-last-frame">Usar Armação Anterior (${escapeHtml(lastFrame.marca_modelo || lastFrame.material_peca)})</button>` : ''}
-                  </div>
-                  <div id="chk-warranty-box" class="warranty-alert-box ${warranties.length > 0 ? '' : 'hidden'}">${warranties.length > 0 ? `<span>Garantia ativa: ${escapeHtml(warranties[0].codigo_os)} (${escapeHtml(warranties[0].marca_modelo || 'serviço recente')})</span>` : ''}</div>
-                </div>
-
-                <div class="form-group">
-                  <div class="list-card-top">
-                    <label class="form-label">Adicionar Serviço, Produto ou Combo (Spotlight)</label>
-                    <button type="button" class="btn btn-sm btn-ghost" id="btn-inline-catalog">+ Novo Item</button>
-                  </div>
-                  <div id="chk-item-spotlight" data-morph-skip="true"></div>
-                </div>
-
-                <div class="cart-list" id="chk-cart-list">${renderCartHtml()}</div>
-
-                ${mode === 'COMPLETO' ? `
-                  <div class="disclosure-box">
-                    <div class="disclosure-body" style="margin-top:0;">
-                      <div class="grid-2">
-                        <div class="form-group">
-                          <label class="form-label" for="chk-marca">Marca / Modelo</label>
-                          <input id="chk-marca" class="form-control" type="text" value="${escapeHtml(marcaVal)}" placeholder="Ex: Ray-Ban RB3025" />
-                        </div>
-                        <div class="form-group">
-                          <label class="form-label" for="chk-medida">Medida (Aro-Ponte-Haste)</label>
-                          <input id="chk-medida" class="form-control mono" type="text" value="${escapeHtml(medidaVal)}" placeholder="Ex: 52-18-140" />
-                        </div>
-                      </div>
-                      <div class="grid-2">
-                        <div class="form-group">
-                          <label class="form-label">Material da Peça (Auto-aprendizado)</label>
-                          <div id="chk-material-spot" data-morph-skip="true"></div>
-                        </div>
-                        <div class="form-group">
-                          <label class="form-label" for="chk-localizador">Localizador / Gaveta</label>
-                          <input id="chk-localizador" class="form-control mono" type="text" value="${escapeHtml(localizadorVal)}" placeholder="Ex: Gaveta B-04" />
-                        </div>
-                      </div>
-                      <div class="form-group">
-                        <label class="form-label">Locais da Avaria</label>
-                        <div class="chip-grid">
-                          ${(locAttrs.attributes || []).slice(0, 12).map((a) => `
-                            <button type="button" class="chip-btn ${selectedLocais.includes(a.valor) ? 'is-active' : ''}" data-loc-chip="${escapeHtml(a.valor)}">${escapeHtml(a.valor)}</button>
-                          `).join('')}
-                        </div>
-                      </div>
-                      ${dominio === 'OPTICA' ? `
-                        <div class="grid-2">
-                          <div class="form-group">
-                            <label class="form-label" for="chk-tipo-lente">Tipo de Lente</label>
-                            <select id="chk-tipo-lente" class="form-select">
-                              ${[['N/A', 'Não se aplica'], ['MULTIFOCAL', 'Multifocal'], ['VISAO_SIMPLES', 'Visão Simples'], ['SOLAR', 'Solar'], ['SEM_LENTE', 'Sem Lente']].map(([v, l]) => `<option value="${v}" ${tipoLenteVal === v ? 'selected' : ''}>${l}</option>`).join('')}
-                            </select>
-                          </div>
-                          <div class="form-group">
-                            <label class="form-label" for="chk-sla">Prazo / SLA</label>
-                            <select id="chk-sla" class="form-select">
-                              ${[['PADRAO', 'Padrão'], ['URGENTE', 'Urgente'], ['AGENDADO', 'Agendado']].map(([v, l]) => `<option value="${v}" ${slaVal === v ? 'selected' : ''}>${l}</option>`).join('')}
-                            </select>
-                          </div>
-                        </div>
-                        <div class="form-group">
-                          <label class="form-label">Estado das Lentes (Resguardo técnico)</label>
-                          <div class="chip-grid">
-                            ${(lenAttrs.attributes || []).map((a) => `
-                              <button type="button" class="chip-btn ${selectedLentes.includes(a.valor) ? 'is-active' : ''}" data-len-chip="${escapeHtml(a.valor)}">${escapeHtml(a.valor)}</button>
-                            `).join('')}
-                          </div>
-                        </div>
-                      ` : ''}
-                      <div class="grid-2">
-                        <div class="form-group">
-                          <label class="form-label" for="chk-obs">Observações Técnicas</label>
-                          <input id="chk-obs" class="form-control" type="text" value="${escapeHtml(obsVal)}" placeholder="Notas de bancada" />
-                        </div>
-                        <div class="form-group">
-                          <label class="form-label" for="chk-photo-antes">Foto Antes (WebP comprimida)</label>
-                          <input id="chk-photo-antes" class="form-control" type="file" accept="image/*" capture="environment" />
-                        </div>
-                      </div>
-                      ${pendingPhotos.length > 0 ? `
-                        <div class="photo-strip">
-                          ${pendingPhotos.map((ph, idx) => `
-                            <div class="photo-thumb" style="position:relative;">
-                              <img src="${ph.content_base64}" alt="Foto Antes ${idx + 1}" />
-                              <span class="photo-thumb-tag">ANTES #${idx + 1}</span>
-                              <button type="button" class="btn btn-sm btn-icon btn-danger" data-del-pending-photo="${idx}" aria-label="Remover foto" style="position:absolute; top:3px; right:3px; width:22px; min-height:22px; padding:0;">
-                                <span class="icon" style="width:12px; height:12px;">${icon('close')}</span>
-                              </button>
-                            </div>
-                          `).join('')}
-                        </div>
-                      ` : ''}
-                      <div class="module-actions">
-                        <label class="chip-btn ${coletaEntrega ? 'is-active' : ''}">
-                          <input type="checkbox" id="chk-coleta" ${coletaEntrega ? 'checked' : ''} style="display:none;" /> Coleta/Entrega
-                        </label>
-                        ${coletaEntrega ? `<input id="chk-taxa-deliv" class="form-control mono" style="width:120px;" type="text" inputmode="decimal" data-mask="money" placeholder="Taxa 0,00" value="${escapeHtml(fmtInp(taxaEntrega))}" />` : ''}
-                      </div>
-                    </div>
-                  </div>
-                ` : ''}
-
-                <div class="card card-pad" style="background:var(--bg-elevated); display:flex; flex-direction:column; gap:10px;">
-                  <div class="module-actions" style="justify-content:space-between;">
-                    <div class="segmented">
-                      <button type="button" class="segmented-btn ${payMode === 'RETIRADA' ? 'is-active' : ''}" data-pay-mode="RETIRADA">Na Retirada</button>
-                      <button type="button" class="segmented-btn ${payMode === 'SINAL' ? 'is-active' : ''}" data-pay-mode="SINAL">Sinal</button>
-                      <button type="button" class="segmented-btn ${payMode === 'QUITADO' ? 'is-active' : ''}" data-pay-mode="QUITADO">Quitado</button>
-                    </div>
-                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                      <select id="chk-disc-type" class="form-select" style="width:86px; min-height:32px; padding:4px 8px;">
-                        <option value="VALOR" ${discType === 'VALOR' ? 'selected' : ''}>R$</option>
-                        <option value="PERCENTUAL" ${discType === 'PERCENTUAL' ? 'selected' : ''}>%</option>
-                      </select>
-                      <input id="chk-disc-val" class="form-control mono" style="width:88px; min-height:32px;" ${discType === 'PERCENTUAL' ? `type="number" step="0.1" min="0" max="100" placeholder="%" value="${discVal}"` : `type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(discVal))}"`} />
-                      <button type="button" class="chip-btn ${discType === 'PERCENTUAL' && Number(discVal) === 10 && !courtesy ? 'is-active' : ''}" id="chk-disc10-btn">10% PIX/Dinheiro</button>
-                      <button type="button" class="chip-btn ${courtesy ? 'is-active' : ''}" id="chk-courtesy-btn">Cortesia</button>
-                    </div>
-                  </div>
-
-                  ${payMode !== 'RETIRADA' ? `
-                    <div style="display:flex; flex-direction:column; gap:8px;">
-                      ${payMode === 'SINAL' ? `<div class="module-actions"><label class="form-label" style="margin:0;">Valor do Sinal (R$):</label><input id="chk-pay-val" class="form-control mono" style="width:130px;" type="text" inputmode="decimal" data-mask="money" value="${escapeHtml(fmtInp(payValue))}" placeholder="0,00" /></div>` : ''}
-                      <div id="chk-pay-widget-mount"></div>
-                    </div>
-                  ` : ''}
-
-                  <div class="list-card-top">
-                    <div class="module-actions">
-                      <label class="chip-btn ${sendBench ? 'is-active' : ''}">
-                        <input type="checkbox" id="chk-send-bench" ${sendBench ? 'checked' : ''} style="display:none;" /> Enviar direto para Produção
-                      </label>
-                      <label class="chip-btn ${printOnSave ? 'is-active' : ''}">
-                        <input type="checkbox" id="chk-print-save" ${printOnSave ? 'checked' : ''} style="display:none;" /> Imprimir ao salvar
-                      </label>
-                      ${!avulso ? `<label class="chip-btn ${shareWppImg ? 'is-active' : ''}"><input type="checkbox" id="chk-share-wpp" ${shareWppImg ? 'checked' : ''} style="display:none;" /> Comprovante WPP</label>` : ''}
-                    </div>
-                    <div class="mono">
-                      Total: <strong id="chk-total-val">${formatMoney(total)}</strong> | Saldo: <strong id="chk-saldo-val"></strong>
-                    </div>
-                  </div>
-                </div>
-              `}
-            </div>
-          `;
+          const html = `<div style="display:flex; flex-direction:column; gap:14px;">${parts.renderModeBarHtml({ mode, dominio, isHybrid })}${bodyContent}</div>`;
 
           if (global.CTI_DOM) global.CTI_DOM.morphHtml(mount, html);
           else mount.innerHTML = html;
@@ -416,6 +326,71 @@
           renderPayWidget();
         }
 
+        function setSavingState(saving, label = DEFAULT_SAVE_TXT) {
+          saveBtn.disabled = saving;
+          saveNewBtn.disabled = saving;
+          saveBtn.textContent = label;
+        }
+
+        async function handleSave(reopenAfter = false) {
+          if (saveBtn.disabled) return;
+          const check = parts.validateBeforeSave({ mode, batchRows, cart, avulso, selectedClient, phoneVal, nomeVal });
+          if (!check.ok) {
+            Toast.show(check.msg, 'danger');
+            if (check.focus === 'item') itemSpotCtrl?.getInput()?.focus();
+            else if (check.focus === 'phone') mount.querySelector('#chk-client-phone')?.focus();
+            return;
+          }
+
+          setSavingState(true, 'Salvando...');
+          try {
+            if (mode === 'LOTE') {
+              const meio = mount.querySelector('#chk-batch-pay')?.value || 'PIX';
+              const res = await global.CTI_API.post('/api/os/batch', { dominio, meio_pagamento: meio, rows: check.validRows }, { idempotencyKey: idemKey });
+              ctrl.markClean(); ctrl.close();
+              Toast.show(`${res.count} OS(s) lançadas em lote.`, 'ok');
+              if (initialOpts.onCreated) initialOpts.onCreated(res.orders?.[0]);
+              if (reopenAfter) open({ ...initialOpts, mode, dominio, client: null });
+              return;
+            }
+
+            const paidVal = getPaidNow(calcTotals().total);
+            const pagamentos = paidVal > 0 && global.CTI_PAYMENT_WIDGET && payWidgetState
+              ? global.CTI_PAYMENT_WIDGET.buildPayload(payWidgetState, paidVal)
+              : [];
+
+            const res = await global.CTI_API.post('/api/os', {
+              avulso, dominio, modo_abertura: mode, eh_orcamento: false,
+              cliente_id: !avulso && selectedClient ? selectedClient.id : undefined,
+              cliente_telefone: avulso ? undefined : phoneVal, cliente_nome: avulso ? undefined : nomeVal,
+              enviar_direto_bancada: sendBench,
+              marca_modelo: marcaVal, material_peca: materialVal, medida_aro_ponte_haste: medidaVal,
+              localizador_fisico: localizadorVal, locais_avaria: selectedLocais, tipo_lente: tipoLenteVal,
+              estado_lentes: selectedLentes, prioridade_sla: slaVal, coleta_entrega: coletaEntrega,
+              taxa_entrega: taxaEntrega, observacoes: obsVal, desconto_tipo: discType,
+              desconto_valor: discVal, eh_cortesia: courtesy, itens: cart, pagamentos
+            }, { idempotencyKey: idemKey });
+
+            if (pendingPhotos.length > 0) {
+              setSavingState(true, 'Enviando fotos...');
+              const failed = await parts.uploadPendingPhotos(res.order.id, pendingPhotos);
+              if (failed > 0) Toast.show(`${failed} foto(s) falharam ao enviar. Anexe pelo prontuário.`, 'danger', 4200);
+            }
+
+            ctrl.markClean(); ctrl.close();
+            Toast.show(`${res.order.codigo_os} criada com sucesso.`, 'ok');
+            if (res.stockAlerts?.length > 0) Toast.show(`Alerta de Estoque: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4800);
+            if (printOnSave) global.CTI_PRINTER.printOrderById(res.order.id);
+            if (!reopenAfter && shareWppImg && !avulso && res.order?.id) global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(res.order.id, { order: res.order });
+            if (initialOpts.onCreated) initialOpts.onCreated(res.order);
+            if (reopenAfter) open({ ...initialOpts, mode, dominio, client: null });
+          } catch (err) {
+            idemKey = global.CTI_API.newIdempotencyKey('os-create');
+            Toast.show(err.message, 'danger');
+            setSavingState(false, DEFAULT_SAVE_TXT);
+          }
+        }
+
         function bindEventsOnce() {
           if (mount.dataset.chkBound === '1') return;
           mount.dataset.chkBound = '1';
@@ -424,14 +399,40 @@
             nomeVal = picked.nome || '';
             phoneVal = global.CTI_FMT ? global.CTI_FMT.maskPhoneBr(picked.telefone_formatado || picked.telefone_e164 || '') : (picked.telefone_formatado || picked.telefone_e164 || '');
             render();
-            lookupPhone(phoneVal);
+            scheduleLookupPhone(phoneVal, { immediate: true, skipClientRender: true });
+            focusItemSpotlightIfSafe();
           };
           mount._onPickClientByName = pickClientByName;
           global.CTI_CLIENT_NAME_SUGGEST?.bindBlurClose(mount);
 
+          docKeyHandler = (ev) => {
+            if (isClosed) return;
+            const backdrop = win.closest('.modal-backdrop');
+            const modalRoot = document.getElementById('modal-root');
+            if (!backdrop || !modalRoot || modalRoot.lastElementChild !== backdrop) return;
+            if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+              ev.preventDefault();
+              ev.stopPropagation();
+              handleSave(ev.shiftKey);
+            }
+          };
+          document.addEventListener('keydown', docKeyHandler, true);
+
+          win.addEventListener('keydown', (ev) => {
+            if (newItemOpen && ev.target?.closest?.('#chk-inline-new-box')) {
+              if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); submitQuickNewItem(); }
+              else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); newItemOpen = false; render(); }
+            }
+          });
+
           mount.addEventListener('click', async (ev) => {
             const modeBtn = ev.target.closest('[data-chk-mode]');
-            if (modeBtn) { mode = modeBtn.getAttribute('data-chk-mode'); render(); return; }
+            if (modeBtn) {
+              mode = modeBtn.getAttribute('data-chk-mode');
+              render();
+              if (mode === 'COMPLETO') ensureFullAttrs(dominio);
+              return;
+            }
             const domBtn = ev.target.closest('[data-chk-dom]');
             if (domBtn) {
               const nextDom = domBtn.getAttribute('data-chk-dom');
@@ -439,36 +440,46 @@
                 dominio = nextDom;
                 selectedLocais = [];
                 selectedLentes = [];
-                await loadDomainAssets(dominio);
+                fullAttrsLoadedDom = null;
+                catalogItems = parts.getCachedCatalog(dominio) || [];
+                matAttrs = parts.getCachedAttr('MATERIAL', dominio) || { attributes: [] };
+                locAttrs = parts.getCachedAttr('LOCAL_AVARIA', dominio) || { attributes: [] };
                 itemSpotCtrl?.setItems(catalogItems);
-                matSpotCtrl?.setItems((matAttrs.attributes || []).map((a) => ({ value: a.valor, label: a.valor })));
                 render();
+                if (catalogItems.length === 0) loadCatalogFor(dominio);
+                if (mode === 'COMPLETO') ensureFullAttrs(dominio);
               }
               return;
             }
+            const quickAdd = ev.target.closest('[data-quick-add]');
+            if (quickAdd) {
+              const val = quickAdd.getAttribute('data-quick-add');
+              const found = catalogItems.find((it) => it.value === val);
+              if (found) addCatalogPickedToCart(found);
+              return;
+            }
             if (ev.target.closest('#chk-disc10-btn')) { const isTen = discType === 'PERCENTUAL' && Number(discVal) === 10 && !courtesy; discType = isTen ? 'VALOR' : 'PERCENTUAL'; discVal = isTen ? 0 : 10; courtesy = false; render(); return; }
-            if (ev.target.closest('#chk-unlock-client')) { selectedClient = null; lastFrame = null; warranties = []; phoneVal = ''; nomeVal = ''; render(); setTimeout(() => mount.querySelector('#chk-client-phone')?.focus(), 20); return; }
-            if (ev.target.closest('#chk-use-last-frame') && lastFrame) { marcaVal = lastFrame.marca_modelo || ''; materialVal = lastFrame.material_peca || ''; medidaVal = lastFrame.medida || ''; if (mode === 'EXPRESS') mode = 'COMPLETO'; render(); Toast.show('Armação anterior aplicada.', 'ok', 2000); return; }
+            if (ev.target.closest('#chk-toggle-disc')) { showDiscount = true; render(); setTimeout(() => mount.querySelector('#chk-disc-val')?.focus(), 20); return; }
+            if (ev.target.closest('#chk-unlock-client')) { clearSelectedClientDom(); phoneVal = ''; lastLookedDigits = ''; lastLookupData = null; render(); setTimeout(() => mount.querySelector('#chk-client-phone')?.focus(), 20); return; }
+            if (ev.target.closest('#chk-use-last-frame') && lastFrame) { marcaVal = lastFrame.marca_modelo || ''; materialVal = lastFrame.material_peca || ''; medidaVal = lastFrame.medida || ''; if (mode === 'EXPRESS') { mode = 'COMPLETO'; ensureFullAttrs(dominio); } render(); Toast.show('Armação anterior aplicada.', 'ok', 2000); return; }
             if (ev.target.closest('#btn-add-batch-row')) { batchRows.push({ descricao: '', item_id: null, quantidade: 1, valor_unitario: 0 }); render(); return; }
-            if (ev.target.closest('#btn-inline-catalog')) { openQuickNewItem(); return; }
+            if (ev.target.closest('#btn-inline-catalog')) { newItemOpen = !newItemOpen; render(); if (newItemOpen) setTimeout(() => mount.querySelector('#chk-new-item-name')?.focus(), 20); return; }
+            if (ev.target.closest('#btn-new-item-cancel')) { newItemOpen = false; newItemName = ''; newItemPrice = ''; render(); return; }
+            if (ev.target.closest('#btn-new-item-save')) { submitQuickNewItem(); return; }
+            if (ev.target.closest('#chk-express-photo-btn')) { mount.querySelector('#chk-photo-antes-express')?.click(); return; }
+            if (ev.target.closest('#chk-express-obs-toggle')) { showQuickObs = !showQuickObs; render(); if (showQuickObs) setTimeout(() => mount.querySelector('#chk-obs')?.focus(), 20); return; }
+            const decCart = ev.target.closest('[data-cart-dec]');
+            if (decCart) { const i = Number(decCart.getAttribute('data-cart-dec')); cart[i].quantidade = Math.max(1, Number(cart[i].quantidade || 1) - 1); render(); return; }
+            const incCart = ev.target.closest('[data-cart-inc]');
+            if (incCart) { const i = Number(incCart.getAttribute('data-cart-inc')); cart[i].quantidade = Number(cart[i].quantidade || 1) + 1; render(); return; }
             const delCart = ev.target.closest('[data-cart-del]');
             if (delCart) { cart.splice(Number(delCart.getAttribute('data-cart-del')), 1); render(); return; }
             const delPhoto = ev.target.closest('[data-del-pending-photo]');
             if (delPhoto) { pendingPhotos.splice(Number(delPhoto.getAttribute('data-del-pending-photo')), 1); render(); return; }
             const locChip = ev.target.closest('[data-loc-chip]');
-            if (locChip) {
-              const v = locChip.getAttribute('data-loc-chip');
-              selectedLocais = selectedLocais.includes(v) ? selectedLocais.filter((x) => x !== v) : [...selectedLocais, v];
-              render();
-              return;
-            }
+            if (locChip) { const v = locChip.getAttribute('data-loc-chip'); selectedLocais = selectedLocais.includes(v) ? selectedLocais.filter((x) => x !== v) : [...selectedLocais, v]; render(); return; }
             const lenChip = ev.target.closest('[data-len-chip]');
-            if (lenChip) {
-              const v = lenChip.getAttribute('data-len-chip');
-              selectedLentes = selectedLentes.includes(v) ? selectedLentes.filter((x) => x !== v) : [...selectedLentes, v];
-              render();
-              return;
-            }
+            if (lenChip) { const v = lenChip.getAttribute('data-len-chip'); selectedLentes = selectedLentes.includes(v) ? selectedLentes.filter((x) => x !== v) : [...selectedLentes, v]; render(); return; }
             const payBtn = ev.target.closest('[data-pay-mode]');
             if (payBtn) { payMode = payBtn.getAttribute('data-pay-mode'); render(); return; }
             if (ev.target.closest('#chk-courtesy-btn')) { courtesy = !courtesy; render(); }
@@ -480,7 +491,22 @@
             if (t.hasAttribute('data-batch-desc')) batchRows[Number(t.getAttribute('data-batch-desc'))].descricao = t.value;
             else if (t.hasAttribute('data-batch-qty')) batchRows[Number(t.getAttribute('data-batch-qty'))].quantidade = Number(t.value || 1);
             else if (t.hasAttribute('data-batch-val')) batchRows[Number(t.getAttribute('data-batch-val'))].valor_unitario = pMoney(t.value);
-            else if (t.id === 'chk-client-phone') { phoneVal = t.value; const d = phoneVal.replace(/\D/g, ''); if (selectedClient && String(selectedClient.telefone_e164 || '').replace(/\D/g, '').slice(-Math.min(11, d.length)) !== d.slice(-Math.min(11, d.length))) { selectedClient = null; lastFrame = null; warranties = []; const nomeEl = mount.querySelector('#chk-client-nome'); if (nomeEl) { nomeEl.readOnly = false; nomeEl.style.background = ''; } } if (d.length >= 10) lookupPhone(phoneVal); }
+            else if (t.id === 'chk-new-item-name') newItemName = t.value;
+            else if (t.id === 'chk-new-item-price') newItemPrice = t.value;
+            else if (t.id === 'chk-client-phone') {
+              phoneVal = t.value;
+              const d = phoneVal.replace(/\D/g, '');
+              if (selectedClient) {
+                const selD = String(selectedClient.telefone_e164 || '').replace(/\D/g, '');
+                if (d.length === 0 || selD.slice(-Math.min(11, d.length)) !== d.slice(-Math.min(11, d.length))) {
+                  lastLookedDigits = '';
+                  lastLookupData = null;
+                  clearSelectedClientDom();
+                }
+              }
+              if (d.length >= 10) scheduleLookupPhone(phoneVal);
+              else clearTimeout(lookupTimer);
+            }
             else if (t.id === 'chk-client-nome') {
               if (!selectedClient && !avulso) {
                 nomeVal = t.value;
@@ -489,7 +515,22 @@
                 nomeVal = t.value;
               }
             }
-            else if (t.hasAttribute('data-cart-qty')) { cart[Number(t.getAttribute('data-cart-qty'))].quantidade = Math.max(1, Number(t.value || 1)); updateTotalsDom(); renderPayWidget(); }
+            else if (t.hasAttribute('data-cart-qty')) {
+              const i = Number(t.getAttribute('data-cart-qty'));
+              cart[i].quantidade = Math.max(1, Number(t.value || 1));
+              const lineEl = mount.querySelector(`[data-cart-line-total="${i}"]`);
+              if (lineEl) lineEl.innerHTML = `<strong>${formatMoney(Number(cart[i].valor_unitario) * Number(cart[i].quantidade))}</strong>`;
+              updateTotalsDom();
+              renderPayWidget();
+            }
+            else if (t.hasAttribute('data-cart-price')) {
+              const i = Number(t.getAttribute('data-cart-price'));
+              cart[i].valor_unitario = Math.max(0, pMoney(t.value));
+              const lineEl = mount.querySelector(`[data-cart-line-total="${i}"]`);
+              if (lineEl) lineEl.innerHTML = `<strong>${formatMoney(Number(cart[i].valor_unitario) * Number(cart[i].quantidade))}</strong>`;
+              updateTotalsDom();
+              renderPayWidget();
+            }
             else if (t.id === 'chk-marca') marcaVal = t.value;
             else if (t.id === 'chk-medida') medidaVal = t.value;
             else if (t.id === 'chk-localizador') localizadorVal = t.value;
@@ -509,8 +550,8 @@
             else if (t.id === 'chk-disc-type') { discType = t.value; discVal = 0; render(); }
             else if (t.id === 'chk-send-bench') { sendBench = t.checked; render(); }
             else if (t.id === 'chk-print-save') { printOnSave = t.checked; render(); }
-            else if (t.id === 'chk-share-wpp') { shareWppImg = t.checked; render(); }
-            else if (t.id === 'chk-photo-antes') {
+            else if (t.id === 'chk-share-wpp') { shareWppImg = t.checked; parts.saveShareWppPref(shareWppImg); render(); }
+            else if (t.id === 'chk-photo-antes' || t.id === 'chk-photo-antes-express') {
               const file = t.files && t.files[0];
               if (!file) return;
               try {
@@ -526,66 +567,17 @@
           });
 
           mount.addEventListener('focusout', (ev) => {
-            if (ev.target && ev.target.id === 'chk-client-phone') lookupPhone(phoneVal);
+            if (ev.target && ev.target.id === 'chk-client-phone' && phoneVal.replace(/\D/g, '').length >= 8) {
+              scheduleLookupPhone(phoneVal);
+            }
           });
         }
 
         win.querySelector('[data-chk-cancel]').addEventListener('click', () => ModalManager.closeTop());
-        saveBtn.addEventListener('click', async () => {
-          saveBtn.disabled = true;
-          try {
-            if (mode === 'LOTE') {
-              const validRows = batchRows.filter((r) => r.descricao.trim() && Number(r.valor_unitario) >= 0);
-              if (validRows.length === 0) { Toast.show('Informe ao menos um item no Lote Rápido.', 'danger'); saveBtn.disabled = false; return; }
-              const meio = mount.querySelector('#chk-batch-pay')?.value || 'PIX';
-              const res = await global.CTI_API.post('/api/os/batch', { dominio, meio_pagamento: meio, rows: validRows }, { idempotencyKey: idemKey });
-              ctrl.markClean();
-              ctrl.close();
-              Toast.show(`${res.count} OS(s) lançadas em lote.`, 'ok');
-              if (initialOpts.onCreated) initialOpts.onCreated(res.orders?.[0]);
-              return;
-            }
-
-            const paidVal = getPaidNow(calcTotals().total);
-            const pagamentos = paidVal > 0
-              ? (global.CTI_PAYMENT_WIDGET && payWidgetState ? global.CTI_PAYMENT_WIDGET.buildPayload(payWidgetState, paidVal) : [])
-              : [];
-
-            const res = await global.CTI_API.post('/api/os', {
-              avulso, dominio, modo_abertura: mode, eh_orcamento: false,
-              cliente_id: !avulso && selectedClient ? selectedClient.id : undefined,
-              cliente_telefone: avulso ? undefined : phoneVal, cliente_nome: avulso ? undefined : nomeVal,
-              enviar_direto_bancada: sendBench,
-              marca_modelo: marcaVal, material_peca: materialVal, medida_aro_ponte_haste: medidaVal,
-              localizador_fisico: localizadorVal, locais_avaria: selectedLocais, tipo_lente: tipoLenteVal,
-              estado_lentes: selectedLentes, prioridade_sla: slaVal, coleta_entrega: coletaEntrega,
-              taxa_entrega: taxaEntrega, observacoes: obsVal, desconto_tipo: discType,
-              desconto_valor: discVal, eh_cortesia: courtesy, itens: cart, pagamentos
-            }, { idempotencyKey: idemKey });
-
-            for (const ph of pendingPhotos) {
-              await global.CTI_API.post(`/api/os/${res.order.id}/fotos`, ph);
-            }
-
-            ctrl.markClean();
-            ctrl.close();
-            Toast.show(`${res.order.codigo_os} criada com sucesso.`, 'ok');
-            if (res.stockAlerts && res.stockAlerts.length > 0) {
-              Toast.show(`Alerta de Estoque: ${res.stockAlerts.map((a) => `${a.nome} (${a.estoque_atual})`).join(', ')}`, 'danger', 4800);
-            }
-            if (printOnSave) global.CTI_PRINTER.printOrderById(res.order.id);
-            if (shareWppImg && !avulso && res.order?.id) {
-              global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(res.order.id, { order: res.order });
-            }
-            if (initialOpts.onCreated) initialOpts.onCreated(res.order);
-          } catch (err) {
-            idemKey = global.CTI_API.newIdempotencyKey('os-create');
-            Toast.show(err.message, 'danger');
-            saveBtn.disabled = false;
-          }
-        });
+        saveBtn.addEventListener('click', () => handleSave(false));
+        saveNewBtn.addEventListener('click', () => handleSave(true));
         render();
-        if (selectedClient && phoneVal) lookupPhone(phoneVal);
+        if (selectedClient && phoneVal) scheduleLookupPhone(phoneVal, { immediate: true, skipClientRender: true });
       }
     });
   }

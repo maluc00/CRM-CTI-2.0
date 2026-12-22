@@ -464,7 +464,7 @@
   content: 'Mostrar';
   font-size: 12px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-muted, var(--text-tertiary));
 }
 .settings-adv-disclosure[open] > summary::after { content: 'Ocultar'; }
 .settings-adv-stack { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
@@ -489,6 +489,15 @@
    ========================================================================== */
 
 /* 4. Wide & 5. Ultrawide (> 1920px ja coberto por max-width: 1680px / 1960px) */
+@media (min-width: 1921px) {
+  .content-wrap {
+    max-width: 1680px;
+    margin-inline: auto;
+  }
+  .content-wrap--kanban {
+    max-width: 1960px;
+  }
+}
 
 /* 3. Monitor Quadrado (1024px - 1280px) */
 @media (max-width: 1280px) {
@@ -499,7 +508,7 @@
 
 /* 2. Tablet (768px - 1024px) */
 @media (max-width: 1024px) {
-  .btn, .nav-item { min-height: 40px; }
+  .btn, .nav-item { min-height: 44px; }
 }
 
 /* 1. Celular (< 768px) */
@@ -512,7 +521,7 @@
   .main-content { padding: 12px 12px calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 18px); }
   .btn, .form-control, .form-select { min-height: 44px; }
   .btn-sm { min-height: 40px; }
-  .chip-btn { min-height: 38px; padding: 6px 12px; }
+  .chip-btn { min-height: 40px; padding: 6px 12px; }
 
   .bottom-nav {
     display: grid;
@@ -529,6 +538,7 @@
   }
 
   .bottom-nav-btn {
+    min-height: 44px;
     border: none;
     background: transparent;
     color: var(--text-secondary);
@@ -546,5 +556,12 @@
   .bottom-nav-btn.is-active {
     color: var(--accent-color);
     background-color: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .nav-item, .settings-hub-tab, .sidebar-hover-tooltip {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

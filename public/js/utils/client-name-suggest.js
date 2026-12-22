@@ -49,8 +49,22 @@
     `).join('');
     box.style.display = 'block';
     for (const btn of box.querySelectorAll('[data-pick-cli-idx]')) {
+      let startY = null;
       btn.addEventListener('mousedown', (ev) => {
         ev.preventDefault();
+      });
+      btn.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        startY = ev.clientY;
+      });
+      btn.addEventListener('pointercancel', () => {
+        startY = null;
+      });
+      btn.addEventListener('pointerup', (ev) => {
+        if (startY === null) return;
+        const deltaY = Math.abs(ev.clientY - startY);
+        startY = null;
+        if (deltaY >= 8) return;
         const picked = activeItems[Number(btn.getAttribute('data-pick-cli-idx'))];
         closeList(box);
         if (picked && onPick) onPick(picked);
@@ -100,7 +114,7 @@
         ev.preventDefault();
         activeIdx = (activeIdx - 1 + activeItems.length) % activeItems.length;
         renderSuggestBox(box, activeItems, rootEl._onPickClientByName);
-      } else if (ev.key === 'Enter') {
+      } else if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
         const picked = activeItems[activeIdx];
         closeList(box);

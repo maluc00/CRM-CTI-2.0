@@ -28,6 +28,9 @@
         makeSplitRow('PIX', half),
         makeSplitRow('ESPECIE', Math.max(0, roundMoney(val - half)))
       ],
+      _lastTarget: val,
+      _lastPixKey: '',
+      _pixTimer: null,
       pixInfo: { configured: false, qrSvg: '', payload: '' },
       pixFetchSeq: 0
     };
@@ -35,12 +38,21 @@
 
   function syncTarget(st, newTarget) {
     const val = Math.max(0, roundMoney(newTarget));
+    if (Math.abs(val - Number(st._lastTarget ?? -1)) <= 0.009) return;
+    st._lastTarget = val;
     if (st.payMethod === 'ESPECIE') st.cashReceived = val;
     if (st.splits.length === 2) {
       const half = roundMoney(val / 2);
       st.splits[0].valor = half;
       st.splits[1].valor = Math.max(0, roundMoney(val - half));
     }
+  }
+
+  function isValid(st, targetAmount) {
+    if (!st || st.payMethod !== 'SPLIT') return true;
+    const val = Math.max(0, roundMoney(targetAmount));
+    const splitSum = roundMoney(st.splits.reduce((acc, r) => acc + Math.max(0, roundMoney(r.valor)), 0));
+    return Math.abs(val - splitSum) <= 0.009;
   }
 
   function buildPayload(st, targetVal) {
@@ -130,7 +142,7 @@
             <label class="form-label" for="pdv-cash-rec">Valor Entregue pelo Cliente (R$)</label>
             <input id="pdv-cash-rec" class="form-control mono" type="text" inputmode="decimal" data-mask="money" placeholder="0,00" value="${escapeHtml(fmtInp(st.cashReceived))}" />
             <div class="chip-grid" style="margin-top:4px;">
-              ${[targetAmount, 20, 50, 100, 200].map((v, idx) => `
+              ${[targetAmount, ...[20, 50, 100, 200].filter((n) => n > targetAmount + 0.009)].map((v, idx) => `
                 <button type="button" class="chip-btn mono" data-quick-cash="${v}">${idx === 0 ? 'Exato' : `R$ ${v}`}</button>
               `).join('')}
             </div>
@@ -230,7 +242,10 @@
           }
           if (ctx.st.payMethod === 'SPLIT') {
             const sum = ctx.st.splits.reduce((a, r) => a + r.valor, 0);
-            if (sum <= 0 && ctx.targetAmount > 0) syncTarget(ctx.st, ctx.targetAmount);
+            if (sum <= 0 && ctx.targetAmount > 0) {
+              ctx.st._lastTarget = -1;
+              syncTarget(ctx.st, ctx.targetAmount);
+            }
           }
           ctx.rerender();
           return;
@@ -239,21 +254,6 @@
         const quickBtn = ev.target.closest('[data-quick-cash]');
         if (quickBtn) {
           ctx.st.cashReceived = Number(quickBtn.getAttribute('data-quick-cash'));
-          ctx.rerender();
-          return;
-        }
-
-        const parcBtn = ev.target.closest('[data-parc]');
-        if (parcBtn) {
-          ctx.st.creditParcelado = parcBtn.getAttribute('data-parc') === '1';
-          ctx.rerender();
-          return;
-        }
-
-        const splitParc = ev.target.closest('[data-split-parc]');
-        if (splitParc) {
-          const idx = Number(splitParc.getAttribute('data-split-parc'));
-          if (ctx.st.splits[idx]) ctx.st.splits[idx].parcelado = !ctx.st.splits[idx].parcelado;
           ctx.rerender();
           return;
         }
@@ -340,21 +340,28 @@
 
     const pixAmount = getPixAmountForState(st, targetAmount);
     if (pixAmount > 0) {
-      const seq = ++st.pixFetchSeq;
-      global.CTI_API.get(`/api/cash/pix-qr?amount=${encodeURIComponent(pixAmount)}&txid=${encodeURIComponent(txid || 'PDV')}`)
-        .then((res) => {
-          if (seq !== st.pixFetchSeq) return;
-          st.pixInfo = res;
-          const qrSlot = mount.querySelector('#pdv-pix-slot');
-          if (qrSlot) qrSlot.innerHTML = renderPixBlock(st.pixInfo);
-        })
-        .catch(() => {});
+      const pixKey = `${pixAmount}|${txid || 'PDV'}`;
+      if (pixKey === st._lastPixKey) return;
+      clearTimeout(st._pixTimer);
+      st._pixTimer = setTimeout(() => {
+        const seq = ++st.pixFetchSeq;
+        global.CTI_API.get(`/api/cash/pix-qr?amount=${encodeURIComponent(pixAmount)}&txid=${encodeURIComponent(txid || 'PDV')}`)
+          .then((res) => {
+            if (seq !== st.pixFetchSeq) return;
+            st.pixInfo = res;
+            st._lastPixKey = pixKey;
+            const qrSlot = mount.querySelector('#pdv-pix-slot');
+            if (qrSlot) qrSlot.innerHTML = renderPixBlock(st.pixInfo);
+          })
+          .catch(() => {});
+      }, 180);
     }
   }
 
   global.CTI_PAYMENT_WIDGET = {
     createState,
     syncTarget,
+    isValid,
     buildPayload,
     renderHtml,
     bindAndRefresh

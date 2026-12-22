@@ -2,10 +2,10 @@
   'use strict';
 
   const PG_STORAGE_KEY = 'cti_cli_dossier_pg_size';
+  let openingClientId = null;
   const STATUS_LABELS = {
     FILA: 'Na Fila',
     BANCADA: 'Em Bancada',
-    AGUARDANDO_PECA: 'Em Produção',
     PRONTO: 'Pronto',
     ENTREGUE: 'Entregue',
     CANCELADA: 'Cancelada'
@@ -51,6 +51,8 @@
   }
 
   async function openClientDossierModal(clientId, onAnyChange) {
+    if (openingClientId === clientId) return;
+    openingClientId = clientId;
     const { ModalManager, ActionDialog, escapeHtml, Toast } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
 
@@ -60,23 +62,28 @@
     let ordersPage = 1;
     let ordersPageSize = loadPageSize();
     let searchTimer = null;
+    let ordersCtrl = null;
 
     async function fetchDossier() {
+      if (ordersCtrl) ordersCtrl.abort();
+      ordersCtrl = new AbortController();
       const qs = new URLSearchParams({
         ordersPage: String(ordersPage),
         ordersPageSize: String(ordersPageSize)
       });
       if (ordersSearch) qs.set('ordersSearch', ordersSearch);
       if (ordersStatus && ordersStatus !== 'ALL') qs.set('ordersStatus', ordersStatus);
-      return global.CTI_API.get(`/api/clients/${clientId}/dossier?${qs.toString()}`);
+      return global.CTI_API.get(`/api/clients/${clientId}/dossier?${qs.toString()}`, { signal: ordersCtrl.signal });
     }
 
     let dossier;
     try {
       dossier = await fetchDossier();
     } catch (err) {
-      Toast.show(err.message, 'danger');
+      if (!err || (err.name !== 'AbortError' && !err.isAbort)) Toast.show(err.message, 'danger');
       return;
+    } finally {
+      openingClientId = null;
     }
 
     const renderBadgesRow = (badges = []) => badges.map((b) => global.CTI_CLIENT_BADGES.renderBadgePill(b)).join('');
@@ -140,7 +147,7 @@
       const autoMap = new Map((c.badges || []).filter((b) => b.origem !== 'MANUAL').map((b) => [b.codigo.toLowerCase(), b]));
       const totalOrders = d.orders_meta?.total ?? (d.orders || []).length;
       const warrantyPill = warranties.length > 0
-        ? `<span class="dos-warranty-chip dos-tab-warranty" title="Garantias ativas (90d): ${escapeHtml(warranties.map((w) => w.codigo_os).join(', '))}">Garantia · ${warranties.length}</span>`
+        ? `<button type="button" class="dos-warranty-chip dos-tab-warranty" id="dos-warranty-jump" title="Garantias ativas (90d): ${escapeHtml(warranties.map((w) => w.codigo_os).join(', '))}">Garantia · ${warranties.length}</button>`
         : '';
       const totalOsNum = Number(c.total_os || 0);
       const ticketMedioVal = c.ticket_medio !== undefined ? Number(c.ticket_medio) : (totalOsNum > 0 ? Number(c.ltv_acumulado || 0) / totalOsNum : 0);
@@ -286,9 +293,13 @@
             dossier = await fetchDossier();
             if (headerTitle) headerTitle.textContent = dossier.client.nome;
             if (headerSub) headerSub.textContent = buildHeaderSubtitle(dossier.client);
+            const hdrActions = win.querySelector('.dos-header-actions');
+            if (hdrActions) hdrActions.outerHTML = buildHeaderActions(dossier.client);
+            bindHeaderActions();
             mount.innerHTML = buildModalBody(dossier);
             bindDynamic();
           } catch (err) {
+            if (err && (err.name === 'AbortError' || err.isAbort)) return;
             Toast.show(err.message, 'danger');
           }
         }
@@ -302,6 +313,7 @@
               bindOrderEvents(slot);
             }
           } catch (err) {
+            if (err && (err.name === 'AbortError' || err.isAbort)) return;
             Toast.show(err.message, 'danger');
           }
         }
@@ -335,6 +347,14 @@
         }
 
         function bindDynamic() {
+          mount.querySelector('#dos-warranty-jump')?.addEventListener('click', () => {
+            activeTab = 'servicos';
+            ordersStatus = 'GARANTIA';
+            ordersPage = 1;
+            mount.innerHTML = buildModalBody(dossier);
+            bindDynamic();
+            refreshOrdersOnly();
+          });
           for (const t of mount.querySelectorAll('[data-dos-tab]')) {
             t.addEventListener('click', () => {
               activeTab = t.getAttribute('data-dos-tab');

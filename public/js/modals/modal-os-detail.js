@@ -2,19 +2,10 @@
   'use strict';
 
   const STATUS_LABELS = {
-    FILA: 'Na Fila',
-    BANCADA: 'Em Produção',
-    AGUARDANDO_PECA: 'Em Produção',
-    PRONTO: 'Pronto',
-    ENTREGUE: 'Entregue',
-    CANCELADA: 'Cancelada',
-    ORCAMENTO: 'Orçamento'
+    FILA: 'Na Fila', BANCADA: 'Em Produção', PRONTO: 'Pronto',
+    ENTREGUE: 'Entregue', CANCELADA: 'Cancelada', ORCAMENTO: 'Orçamento'
   };
-
-  const DOMAIN_LABELS = {
-    OPTICA: 'Óptica',
-    CUTELARIA: 'Cutelaria'
-  };
+  const DOMAIN_LABELS = { OPTICA: 'Óptica', CUTELARIA: 'Cutelaria' };
 
   function formatMoney(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatBrl(v) : `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
@@ -58,7 +49,7 @@
       bodyHtml: `<div id="settle-mount"></div>`,
       footerHtml: `
         <button type="button" class="btn" data-set-cancel>Cancelar</button>
-        <button type="button" class="btn btn-accent" data-set-ok>Confirmar</button>
+        <button type="button" class="btn btn-accent" data-set-ok data-autofocus>Confirmar</button>
       `,
       onMount: (win, ctrl) => {
         const mount = win.querySelector('#settle-mount');
@@ -71,7 +62,10 @@
           const wh = global.CTI_PAYMENT_WIDGET.renderHtml(payState, target);
           if (global.CTI_DOM) global.CTI_DOM.morphHtml(wSlot, wh);
           else wSlot.innerHTML = wh;
-          global.CTI_PAYMENT_WIDGET.bindAndRefresh(wSlot, payState, target, order.codigo_os, () => renderPaySlot(payNow));
+          global.CTI_PAYMENT_WIDGET.bindAndRefresh(wSlot, payState, target, order.codigo_os, () => {
+            renderPaySlot(payNow);
+            refreshSummaryDom();
+          });
         }
 
         function refreshSummaryDom() {
@@ -84,7 +78,8 @@
           if (nsEl) nsEl.textContent = formatMoney(afterPaySaldo);
           const entregaWrap = mount.querySelector('#set-deliver-wrap');
           if (entregaWrap) entregaWrap.classList.toggle('hidden', order.status === 'ENTREGUE' || afterPaySaldo > 0.009);
-          okBtn.disabled = newTotal < alreadyPaid - 0.009;
+          const splitOk = clampedPay <= 0 || !global.CTI_PAYMENT_WIDGET.isValid || global.CTI_PAYMENT_WIDGET.isValid(payState, clampedPay);
+          okBtn.disabled = newTotal < alreadyPaid - 0.009 || !splitOk;
           okBtn.textContent = clampedPay > 0
             ? (deliverOnSettle && afterPaySaldo <= 0.009 && order.status !== 'ENTREGUE' ? `Receber ${formatMoney(clampedPay)} e Entregar` : `Receber ${formatMoney(clampedPay)}`)
             : 'Salvar Desconto';
@@ -161,10 +156,17 @@
           if (ev.target.id === 'set-disc-val') {
             discVal = discType === 'PERCENTUAL' ? Math.max(0, Number(ev.target.value || 0)) : pMoney(ev.target.value);
             payNow = calcState().newSaldo;
-            refreshSummaryDom();
-            if (payNow > 0) {
-              if (!mount.querySelector('#settle-pay-widget')) render();
-              else renderPaySlot(payNow);
+            const payInp = mount.querySelector('#set-pay-now');
+            if (payInp) payInp.value = fmtInp(payNow);
+            if (payNow <= 0) {
+              const wSlot = mount.querySelector('#settle-pay-widget');
+              if (wSlot) wSlot.innerHTML = '';
+              refreshSummaryDom();
+            } else if (!mount.querySelector('#settle-pay-widget')) {
+              render();
+            } else {
+              renderPaySlot(payNow);
+              refreshSummaryDom();
             }
           } else if (ev.target.id === 'set-pay-now') {
             const { newSaldo } = calcState();
@@ -175,6 +177,15 @@
               if (payNow > 0) renderPaySlot(payNow);
               refreshSummaryDom();
             }
+          } else if (ev.target.closest('#settle-pay-widget')) {
+            refreshSummaryDom();
+          }
+        });
+
+        win.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !okBtn.disabled) {
+            ev.preventDefault();
+            okBtn.click();
           }
         });
 
@@ -309,11 +320,19 @@
       return;
     }
 
-    const canEdit = ['FILA', 'BANCADA', 'AGUARDANDO_PECA'].includes(order.status);
+    const canEdit = ['FILA', 'BANCADA'].includes(order.status);
     const canDeletePhoto = order.status !== 'ENTREGUE' && order.status !== 'CANCELADA';
     const statusText = STATUS_LABELS[order.estagio_operacional] || STATUS_LABELS[order.status] || order.estagio_operacional;
     const domText = DOMAIN_LABELS[order.dominio] || order.dominio;
     const openedText = formatDateTimeBr(order.criado_em);
+    const autoFocusDeliver = Boolean(opts.openSettlement && order.status === 'PRONTO' && Number(order.saldo_devedor) <= 0.009);
+    const buildPhotosHtml = () => (order.fotos || []).map((f) => `
+      <div class="photo-thumb" data-open-photo="${f.id}" style="position:relative;">
+        <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.momento)}" />
+        <span class="photo-thumb-tag">${escapeHtml(f.momento)}</span>
+        ${canDeletePhoto ? `<button type="button" class="btn btn-sm btn-icon btn-danger" data-del-photo="${f.id}" aria-label="Remover foto" title="Remover foto" style="position:absolute; top:3px; right:3px; width:22px; min-height:22px; padding:0;"><span class="icon" style="width:12px; height:12px;">${icon('close')}</span></button>` : ''}
+      </div>
+    `).join('') || '<span class="form-hint">Nenhuma foto anexada ainda.</span>';
 
     ModalManager.open({
       size: 'lg',
@@ -367,92 +386,47 @@
 
         <div class="card card-pad">
           <div class="list-card-top" style="margin-bottom:10px;">
-            <p class="eyebrow">Fotos WebP (Antes / Depois)</p>
+            <p class="eyebrow">Fotos WebP (Antes / Depois) <span id="det-photo-status" class="form-hint"></span></p>
             <div class="module-actions">
               <label class="btn btn-sm">+ Antes <input type="file" id="up-antes" accept="image/*" capture="environment" style="display:none;" /></label>
               <label class="btn btn-sm">+ Depois <input type="file" id="up-depois" accept="image/*" capture="environment" style="display:none;" /></label>
             </div>
           </div>
-          <div class="photo-strip" id="det-photo-strip">
-            ${(order.fotos || []).map((f) => `
-              <div class="photo-thumb" data-open-photo="${f.id}" style="position:relative;">
-                <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.momento)}" />
-                <span class="photo-thumb-tag">${escapeHtml(f.momento)}</span>
-                ${canDeletePhoto ? `
-                  <button type="button" class="btn btn-sm btn-icon btn-danger" data-del-photo="${f.id}" aria-label="Remover foto" title="Remover foto" style="position:absolute; top:3px; right:3px; width:22px; min-height:22px; padding:0;">
-                    <span class="icon" style="width:12px; height:12px;">${icon('close')}</span>
-                  </button>
-                ` : ''}
-              </div>
-            `).join('') || '<span class="form-hint">Nenhuma foto anexada ainda.</span>'}
-          </div>
+          <div class="photo-strip" id="det-photo-strip">${buildPhotosHtml()}</div>
         </div>
       `,
       footerHtml: `
         <button type="button" class="btn btn-sm" id="det-btn-print"><span class="icon">${icon('printer')}</span><span>Imprimir</span></button>
         <button type="button" class="btn btn-sm" id="det-btn-wpp-img"><span class="icon">${icon('send')}</span><span>Comprovante WPP</span></button>
-        ${order.status === 'FILA' ? `<button type="button" class="btn btn-sm" id="det-btn-start-bench">Iniciar Produção</button>` : ''}
-        ${order.status === 'AGUARDANDO_PECA' ? `<button type="button" class="btn btn-sm" id="det-btn-resume-bench">Retomar Produção</button>` : ''}
-        ${order.status === 'BANCADA' ? `<button type="button" class="btn btn-sm" id="det-btn-ready">Marcar Pronto</button>` : ''}
+        ${order.status === 'FILA' ? `<button type="button" class="btn btn-accent" id="det-btn-start-bench">Iniciar Produção</button>` : ''}
+        ${order.status === 'BANCADA' ? `<button type="button" class="btn btn-accent" id="det-btn-ready">Marcar Pronto</button>` : ''}
         ${order.status === 'ENTREGUE' && !order.eh_garantia ? `<button type="button" class="btn btn-sm" id="det-btn-rework">Garantia / Retrabalho</button>` : ''}
         ${order.status !== 'CANCELADA' && (order.status !== 'ENTREGUE' || Number(order.saldo_devedor) > 0.009) ? `<button type="button" class="btn btn-sm" id="det-btn-pay-adjust">Pagamentos / Desconto</button>` : ''}
         ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-sm btn-danger" id="det-btn-cancel">Cancelar OS</button>` : ''}
-        ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn btn-accent" id="det-btn-deliver">${Number(order.saldo_devedor) > 0 ? 'Quitar e Entregar' : 'Marcar Entregue'}</button>` : ''}
+        ${order.status !== 'CANCELADA' && order.status !== 'ENTREGUE' ? `<button type="button" class="btn ${order.status === 'PRONTO' ? 'btn-accent' : 'btn-sm'}" id="det-btn-deliver" ${autoFocusDeliver ? 'data-autofocus' : ''}>${Number(order.saldo_devedor) > 0 ? 'Quitar e Entregar' : 'Marcar Entregue'}</button>` : ''}
       `,
       onMount: (win, ctrl) => {
         win.querySelector('#det-btn-print').addEventListener('click', () => global.CTI_PRINTER.printOrderById(order.id));
         win.querySelector('#det-btn-wpp-img')?.addEventListener('click', () => global.CTI_RECEIPT_IMAGE?.openReceiptShareModal(order.id, { order }));
 
-        const startBtn = win.querySelector('#det-btn-start-bench');
-        startBtn?.addEventListener('click', async () => {
-          startBtn.disabled = true;
-          try {
-            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'BANCADA' });
-            ctrl.markClean();
-            ctrl.close();
-            Toast.show(`${order.codigo_os} iniciada em Produção.`, 'ok');
-            if (opts.onUpdated) opts.onUpdated(res.order);
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-            startBtn.disabled = false;
-          }
-        });
-
-        const resumeBtn = win.querySelector('#det-btn-resume-bench');
-        resumeBtn?.addEventListener('click', async () => {
-          resumeBtn.disabled = true;
-          try {
-            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'BANCADA' });
-            ctrl.markClean();
-            ctrl.close();
-            Toast.show(`${order.codigo_os} retomada em Produção.`, 'ok');
-            if (opts.onUpdated) opts.onUpdated(res.order);
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-            resumeBtn.disabled = false;
-          }
-        });
-
-        const readyBtn = win.querySelector('#det-btn-ready');
-        readyBtn?.addEventListener('click', async () => {
-          readyBtn.disabled = true;
-          try {
-            const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: 'PRONTO' });
-            ctrl.markClean();
-            ctrl.close();
-            Toast.show(`${order.codigo_os} marcada como Pronta.`, 'ok');
-            if (opts.onUpdated) opts.onUpdated(res.order);
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-            readyBtn.disabled = false;
-          }
-        });
+        const bindStatusBtn = (sel, nextStatus, okMsg) => {
+          const btn = win.querySelector(sel);
+          btn?.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              const res = await global.CTI_API.post(`/api/os/${order.id}/status`, { status: nextStatus });
+              ctrl.markClean(); ctrl.close();
+              Toast.show(okMsg, 'ok');
+              if (opts.onUpdated) opts.onUpdated(res.order);
+            } catch (err) { Toast.show(err.message, 'danger'); btn.disabled = false; }
+          });
+        };
+        bindStatusBtn('#det-btn-start-bench', 'BANCADA', `${order.codigo_os} iniciada em Produção.`);
+        bindStatusBtn('#det-btn-ready', 'PRONTO', `${order.codigo_os} marcada como Pronta.`);
 
         win.querySelector('#btn-open-amend-full')?.addEventListener('click', () => {
           global.CTI_MODAL_OS_AMEND.open(order, (updated) => {
-            ctrl.markClean();
-            ctrl.close();
-            open(updated.id, opts);
+            ctrl.markClean(); ctrl.close(); open(updated.id, opts);
             if (opts.onUpdated) opts.onUpdated(updated);
           });
         });
@@ -460,62 +434,62 @@
         const saveAmendBtn = win.querySelector('#btn-save-amend');
         saveAmendBtn?.addEventListener('click', async () => {
           saveAmendBtn.disabled = true;
+          const nextObs = win.querySelector('#det-obs').value;
+          const nextLoc = win.querySelector('#det-loc').value;
           try {
-            const res = await global.CTI_API.put(`/api/os/${order.id}`, {
-              observacoes: win.querySelector('#det-obs').value,
-              localizador_fisico: win.querySelector('#det-loc').value
-            });
-            ctrl.markClean();
-            Toast.show('OS atualizada.', 'ok');
+            const res = await global.CTI_API.put(`/api/os/${order.id}`, { observacoes: nextObs, localizador_fisico: nextLoc });
+            order.observacoes = res.order?.observacoes ?? nextObs;
+            order.localizador_fisico = res.order?.localizador_fisico ?? nextLoc;
+            ctrl.markClean(); Toast.show('OS atualizada.', 'ok');
             if (opts.onUpdated) opts.onUpdated(res.order);
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-          } finally {
-            saveAmendBtn.disabled = false;
-          }
+          } catch (err) { Toast.show(err.message, 'danger'); } finally { saveAmendBtn.disabled = false; }
         });
 
-        async function uploadPhoto(file, momento) {
-          if (!file) return;
-          try {
-            const b64 = await global.CTI_WEBP.compressFileToWebP(file);
-            await global.CTI_API.post(`/api/os/${order.id}/fotos`, { momento, content_base64: b64 });
-            Toast.show(`Foto ${momento} salva.`, 'ok');
-            ctrl.close();
-            open(order.id, opts);
-          } catch (err) {
-            Toast.show(err.message, 'danger');
-          }
+        const photoStrip = win.querySelector('#det-photo-strip');
+        const photoStatus = win.querySelector('#det-photo-status');
+        function refreshPhotoStrip() {
+          if (photoStrip) photoStrip.innerHTML = buildPhotosHtml();
         }
-        win.querySelector('#up-antes').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'ANTES'));
-        win.querySelector('#up-depois').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'DEPOIS'));
-
-        for (const delBtn of win.querySelectorAll('[data-del-photo]')) {
-          delBtn.addEventListener('click', async (ev) => {
+        photoStrip?.addEventListener('click', async (ev) => {
+          const delBtn = ev.target.closest('[data-del-photo]');
+          if (delBtn) {
             ev.stopPropagation();
-            const ok = await ActionDialog.confirm({
-              title: 'Remover Foto da OS?',
-              message: 'A foto será removida do prontuário desta ordem de serviço.',
-              confirmLabel: 'Remover',
-              danger: true
-            });
+            const ok = await ActionDialog.confirm({ title: 'Remover Foto da OS?', message: 'A foto será removida do prontuário desta ordem de serviço.', confirmLabel: 'Remover', danger: true });
             if (!ok) return;
+            const photoId = delBtn.getAttribute('data-del-photo');
             delBtn.disabled = true;
             try {
-              await global.CTI_API.del(`/api/os/${order.id}/fotos/${delBtn.getAttribute('data-del-photo')}`);
+              await global.CTI_API.del(`/api/os/${order.id}/fotos/${photoId}`);
+              order.fotos = (order.fotos || []).filter((f) => String(f.id) !== String(photoId));
+              refreshPhotoStrip();
               Toast.show('Foto removida.', 'ok');
-              ctrl.close();
-              open(order.id, opts);
-            } catch (err) {
-              Toast.show(err.message, 'danger');
-              delBtn.disabled = false;
-            }
-          });
-        }
+              if (opts.onUpdated) opts.onUpdated(order);
+            } catch (err) { Toast.show(err.message, 'danger'); delBtn.disabled = false; }
+            return;
+          }
+          const ph = ev.target.closest('[data-open-photo]');
+          if (ph) global.CTI_WEBP.openPhotoLightbox(order.fotos, Number(ph.getAttribute('data-open-photo')));
+        });
 
-        for (const ph of win.querySelectorAll('[data-open-photo]')) {
-          ph.addEventListener('click', () => global.CTI_WEBP.openPhotoLightbox(order.fotos, Number(ph.getAttribute('data-open-photo'))));
+        async function uploadPhoto(file, momento, inpEl) {
+          if (!file) return;
+          if (photoStatus) photoStatus.textContent = `Enviando foto ${momento}...`;
+          try {
+            const b64 = await global.CTI_WEBP.compressFileToWebP(file);
+            const res = await global.CTI_API.post(`/api/os/${order.id}/fotos`, { momento, content_base64: b64 });
+            if (res.foto) order.fotos = [...(order.fotos || []), res.foto];
+            else {
+              const fresh = await global.CTI_API.get(`/api/os/${encodeURIComponent(order.id)}`);
+              order.fotos = fresh.order?.fotos || order.fotos || [];
+            }
+            if (inpEl) inpEl.value = '';
+            refreshPhotoStrip();
+            Toast.show(`Foto ${momento} salva.`, 'ok');
+            if (opts.onUpdated) opts.onUpdated(order);
+          } catch (err) { Toast.show(err.message, 'danger'); } finally { if (photoStatus) photoStatus.textContent = ''; }
         }
+        win.querySelector('#up-antes').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'ANTES', e.target));
+        win.querySelector('#up-depois').addEventListener('change', (e) => uploadPhoto(e.target.files[0], 'DEPOIS', e.target));
 
         win.querySelector('#det-btn-pay-adjust')?.addEventListener('click', () => {
           ctrl.markClean();

@@ -100,7 +100,7 @@
   function openNewOperatorModal(onDone) {
     const { ModalManager, Toast } = global.CTI_UI;
     const { newIdempotencyKey } = global.CTI_API;
-    const idemKey = newIdempotencyKey('op');
+    let idemKey = newIdempotencyKey('op');
 
     ModalManager.open({
       size: 'sm',
@@ -159,6 +159,7 @@
             Toast.show('Operador cadastrado com sucesso.', 'ok');
             if (onDone) onDone();
           } catch (err) {
+            idemKey = newIdempotencyKey('op');
             Toast.show(err.message, 'danger');
             saveBtn.disabled = false;
             saveBtn.textContent = origLabel;
@@ -188,6 +189,7 @@
         global.CTI_API.get('/api/auth/sessoes'),
         global.CTI_API.get(`/api/auth/auditoria?page=${auditPage}&pageSize=${auditPageSize}`)
       ]);
+      if (opts.expectedSeq !== undefined && container.dataset.equipeSeq !== String(opts.expectedSeq)) return;
 
       const ops = opRes.operadores || [];
       const sessoes = sessRes.sessoes || [];
@@ -323,16 +325,20 @@
       `;
 
       const auditSlot = container.querySelector('#audit-logs-slot');
+      let auditCtrl = null;
       async function loadAuditLogs() {
+        if (auditCtrl) auditCtrl.abort();
+        auditCtrl = new AbortController();
         const qs = new URLSearchParams({ page: String(auditPage), pageSize: String(auditPageSize) });
         if (auditDateFrom) qs.set('date_from', auditDateFrom);
         if (auditDateTo) qs.set('date_to', auditDateTo);
         if (auditSearch) qs.set('search', auditSearch);
         try {
-          const nextRes = await global.CTI_API.get(`/api/auth/auditoria?${qs.toString()}`);
+          const nextRes = await global.CTI_API.get(`/api/auth/auditoria?${qs.toString()}`, { signal: auditCtrl.signal });
           auditPage = nextRes.page || auditPage;
           if (auditSlot) auditSlot.innerHTML = renderAuditSlotHtml(nextRes);
         } catch (err) {
+          if (err && (err.name === 'AbortError' || err.isAbort)) return;
           Toast.show(err.message, 'danger');
         }
       }
@@ -434,9 +440,12 @@
         });
       }
     } catch (err) {
+      if (opts.expectedSeq !== undefined && container.dataset.equipeSeq !== String(opts.expectedSeq)) return;
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }
   }
+
+  let equipeSubSeq = 0;
 
   function renderEquipeHub(bodyEl) {
     const { escapeHtml } = global.CTI_UI;
@@ -458,14 +467,19 @@
     `;
     const slot = bodyEl.querySelector('#settings-equipe-slot');
     const loadSub = () => {
-      const opts = { embedded: true };
+      const seq = ++equipeSubSeq;
+      slot.dataset.equipeSeq = String(seq);
+      slot.dataset.equipeSub = activeEquipeSubTab;
+      const opts = { embedded: true, expectedSeq: seq };
       if (activeEquipeSubTab === 'rede') return global.CTI_VIEW_GESTAO_CFG.renderRedeLan(slot, opts);
       if (activeEquipeSubTab === 'badges') return global.CTI_CLIENT_BADGES.renderBadgesManager(slot, opts);
       return renderOperadores(slot, opts);
     };
     for (const btn of bodyEl.querySelectorAll('[data-equipe-sub]')) {
       btn.addEventListener('click', () => {
-        activeEquipeSubTab = btn.getAttribute('data-equipe-sub') || 'operadores';
+        const nextSub = btn.getAttribute('data-equipe-sub') || 'operadores';
+        if (nextSub === activeEquipeSubTab) return;
+        activeEquipeSubTab = nextSub;
         global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeEquipeSubTab });
         for (const item of bodyEl.querySelectorAll('[data-equipe-sub]')) {
           item.classList.toggle('is-active', item.getAttribute('data-equipe-sub') === activeEquipeSubTab);
@@ -510,7 +524,7 @@
     for (const btn of tabBtns) {
       btn.addEventListener('click', () => {
         const nextTab = btn.getAttribute('data-cfg-tab');
-        if (!nextTab) return;
+        if (!nextTab || nextTab === activeConfigTab) return;
         activeConfigTab = nextTab;
         global.CTI_SHELL_HELPERS?.saveLocalUiPrefs?.({ activeConfigTab });
         for (const item of tabBtns) {

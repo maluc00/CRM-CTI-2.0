@@ -59,6 +59,7 @@
         const summaryEl = win.querySelector('#batch-summary');
         const goBtn = win.querySelector('[data-batch-go]');
         const searchEl = win.querySelector('#batch-search');
+        const markBatchDirty = () => win.querySelector('#batch-obs')?.dispatchEvent(new Event('input', { bubbles: true }));
 
         const calcNewCmp = (line) => {
           if (!(line.qty > 0)) return line.cmpAtual;
@@ -117,7 +118,7 @@
               valRaw: '0,00'
             });
             renderLines();
-            ctrl.markDirty?.();
+            markBatchDirty();
             setTimeout(() => linesEl.querySelector(`[data-b-qty="${lines.length - 1}"]`)?.select(), 20);
           }
         });
@@ -141,6 +142,7 @@
           if (!rm) return;
           lines.splice(Number(rm.getAttribute('data-b-rm')), 1);
           renderLines();
+          markBatchDirty();
         });
 
         const submit = async () => {
@@ -246,6 +248,7 @@
         const metricsEl = win.querySelector('#cmb-metrics');
         const precoEl = win.querySelector('#cmb-preco');
         const saveBtn = win.querySelector('[data-cmb-save]');
+        const markComboDirty = () => win.querySelector('#cmb-nome')?.dispatchEvent(new Event('input', { bubbles: true }));
 
         const updateMetrics = () => {
           const soma = selected.reduce((acc, s) => acc + (s.preco * s.quantidade), 0);
@@ -273,7 +276,7 @@
             <div class="cat-combo-row">
               <div><strong>${escapeHtml(s.nome)}</strong><div class="form-hint">${s.tipo === 'PRODUTO' ? 'Produto' : 'Serviço'} | Avulso: ${fmtMoney(s.preco)}</div></div>
               <input type="number" step="1" min="1" class="form-control mono" style="min-height:34px;" data-c-qty="${idx}" value="${s.quantidade}" />
-              <span class="mono form-hint">${fmtMoney(s.preco * s.quantidade)}</span>
+              <span class="mono form-hint" data-c-sub="${idx}">${fmtMoney(s.preco * s.quantidade)}</span>
               <button type="button" class="btn btn-sm" data-c-rm="${idx}" title="Remover">${icon('close')}</button>
             </div>
           `).join('');
@@ -291,7 +294,7 @@
             if (idx >= 0) selected[idx].quantidade += 1;
             else selected.push({ item_id: it.id, nome: it.nome_tecnico, tipo: it.tipo, preco: Number(it.preco_venda || 0), custo: Number(it.custo_efetivo || 0), quantidade: 1 });
             renderSelected();
-            ctrl.markDirty?.();
+            markComboDirty();
           }
         });
 
@@ -301,13 +304,19 @@
           if (!inp) return;
           const idx = Number(inp.getAttribute('data-c-qty'));
           const q = Number(inp.value || 1);
-          if (selected[idx] && q > 0) { selected[idx].quantidade = q; renderSelected(); }
+          if (selected[idx] && q > 0) {
+            selected[idx].quantidade = q;
+            const subEl = linesEl.querySelector(`[data-c-sub="${idx}"]`);
+            if (subEl) subEl.textContent = fmtMoney(selected[idx].preco * q);
+            updateMetrics();
+          }
         });
         linesEl.addEventListener('click', (ev) => {
           const rm = ev.target.closest('[data-c-rm]');
           if (!rm) return;
           selected.splice(Number(rm.getAttribute('data-c-rm')), 1);
           renderSelected();
+          markComboDirty();
         });
 
         const submit = async () => {

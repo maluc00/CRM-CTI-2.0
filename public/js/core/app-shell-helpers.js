@@ -89,7 +89,11 @@
     }
   }
 
+  let lanQrLoading = false;
+
   async function openLanQrModal() {
+    if (lanQrLoading) return;
+    lanQrLoading = true;
     const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
     try {
@@ -120,6 +124,8 @@
       });
     } catch (err) {
       Toast.show(err.message, 'danger');
+    } finally {
+      lanQrLoading = false;
     }
   }
 
@@ -161,7 +167,7 @@
           ` : ''}
           <hr style="border:none; border-top:1px solid var(--border-subtle);" />
           <button type="button" class="btn" id="drawer-toggle-mode">${state.activeMode === 'GESTAO' ? 'Voltar ao Modo Balcão' : 'Entrar no Modo Gestão'}</button>
-          <button type="button" class="btn" id="drawer-open-qr">QR Code Celular (F7)</button>
+          <button type="button" class="btn" id="drawer-open-qr">QR Code Celular</button>
           <button type="button" class="btn btn-danger" id="drawer-logout">Sair / Trocar Operador</button>
         </div>
       `,
@@ -250,10 +256,26 @@
     if (!root || root.dataset.shellBound === '1') return;
     root.dataset.shellBound = '1';
     bindCollapsedSidebarTooltip(root);
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      const routeWrap = root.querySelector('#topbar-route-wrap');
+      const userWrap = root.querySelector('#user-menu-wrap');
+      if (routeWrap?.classList.contains('is-open')) {
+        routeWrap.classList.remove('is-open');
+        root.querySelector('#btn-route-info')?.setAttribute('aria-expanded', 'false');
+      }
+      if (userWrap?.classList.contains('is-open')) {
+        userWrap.classList.remove('is-open');
+        root.querySelector('#btn-user-menu')?.setAttribute('aria-expanded', 'false');
+      }
+    });
     root.addEventListener('click', async (ev) => {
       const routeWrap = root.querySelector('#topbar-route-wrap');
+      const userWrap = root.querySelector('#user-menu-wrap');
       const routeBtn = ev.target.closest('#btn-route-info');
       if (routeBtn && routeWrap) {
+        userWrap?.classList.remove('is-open');
+        root.querySelector('#btn-user-menu')?.setAttribute('aria-expanded', 'false');
         const opened = routeWrap.classList.toggle('is-open');
         routeBtn.setAttribute('aria-expanded', opened ? 'true' : 'false');
         return;
@@ -263,9 +285,10 @@
         root.querySelector('#btn-route-info')?.setAttribute('aria-expanded', 'false');
       }
 
-      const userWrap = root.querySelector('#user-menu-wrap');
       const userBtn = ev.target.closest('#btn-user-menu');
       if (userBtn && userWrap) {
+        routeWrap?.classList.remove('is-open');
+        root.querySelector('#btn-route-info')?.setAttribute('aria-expanded', 'false');
         const opened = userWrap.classList.toggle('is-open');
         userBtn.setAttribute('aria-expanded', opened ? 'true' : 'false');
         return;
@@ -303,7 +326,7 @@
       else if (btn.id === 'btn-top-pdv-mob') handlers.openPdvModal({ tab: 'pendencias' });
       else if (btn.id === 'btn-top-update-alert') handlers.openUpdateAlert();
       else if (btn.id === 'btn-top-backup-alert') handlers.navigate('cofre');
-      else if (btn.id === 'btn-top-nova-os-mob') handlers.openNewOs();
+      else if (btn.id === 'btn-top-nova-os-mob' || btn.id === 'btn-sidebar-nova-os') handlers.openNewOs();
       else if (btn.id === 'btn-toggle-mode') handlers.toggleBalcaoGestaoMode();
       else if (btn.id === 'btn-top-qr') openLanQrModal();
       else if (btn.id === 'btn-mobile-more') handlers.openMobileDrawer();
@@ -383,21 +406,25 @@
       },
       asyncSearch: async (query, signal) => {
         const q = encodeURIComponent(query);
-        const [osRes, cliRes, catRes] = await Promise.all([
+        const [osSettled, cliSettled, catSettled] = await Promise.allSettled([
           global.CTI_API.get(`/api/os?scope=all&search=${q}&limit=5`, { signal }),
           global.CTI_API.get(`/api/clients?search=${q}&limit=5`, { signal }),
           global.CTI_API.get(`/api/catalog/lookup?search=${q}&limit=4`, { signal })
         ]);
-        const osItems = (osRes.orders || []).map((o) => ({
+        if (signal?.aborted) return [];
+        const osRes = osSettled.status === 'fulfilled' ? osSettled.value : null;
+        const cliRes = cliSettled.status === 'fulfilled' ? cliSettled.value : null;
+        const catRes = catSettled.status === 'fulfilled' ? catSettled.value : null;
+        const osItems = (osRes?.orders || []).map((o) => ({
           id: `os:${o.id}`,
           osId: o.id,
           label: `${o.codigo_os} — ${o.cliente_nome}`,
           hint: `${o.marca_modelo || o.dominio} | Saldo ${fmtBrl(o.saldo_devedor)}`,
           icon: 'clipboard',
           badge: o.eh_orcamento ? 'ORÇAMENTO' : o.status,
-          badgeClass: o.status === 'PRONTO' ? 'badge-ok' : (o.status === 'AGUARDANDO_PECA' ? 'badge-warn' : '')
+          badgeClass: o.status === 'PRONTO' ? 'badge-ok' : ''
         }));
-        const cliItems = (cliRes.clients || []).map((c) => ({
+        const cliItems = (cliRes?.clients || []).map((c) => ({
           id: `cli:${c.id}`,
           clientId: c.id,
           label: c.nome,
@@ -406,7 +433,7 @@
           badge: `${c.total_os || 0} OS`,
           badgeClass: ''
         }));
-        const catItems = (catRes.itens || []).map((it) => ({
+        const catItems = (catRes?.itens || []).map((it) => ({
           id: `cat:${it.id}`,
           item: it,
           label: it.nome_tecnico,

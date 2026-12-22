@@ -45,13 +45,13 @@ A interface rejeita o visual cinza generico e combina o acolhimento de uma ofici
 
 - **Modais Centralizados:**
   - Todo fluxo de criacao, edicao, quitacao, fechamento ou configuracao abre em modal centralizado com `backdrop-filter: blur(10px)` e fundo `rgba(0, 0, 0, 0.45)`.
-  - Anatomia obrigatoria: `.modal-header` fixo, `.modal-body` com scroll interno (`max-height: 90dvh`), `.modal-footer` fixo. Fechamento por `Esc` e clique no backdrop (protegidos por `DirtyFormGuard` se houver alteracoes nao salvas).
+  - Anatomia obrigatoria: `.modal-header` fixo, `.modal-body` com scroll interno (`max-height: 92dvh`), `.modal-footer` fixo. Fechamento por `Esc` e clique no backdrop (exigindo `mousedown` e `click` iniciados e finalizados no proprio backdrop para evitar fechamento acidental ao arrastar selecao, e protegidos por `DirtyFormGuard` se houver alteracoes nao salvas). Trap global de `Tab` / `Shift+Tab` mantem o foco preso na janela ativa, e dialogos destrutivos (`danger: true`) focam inicialmente o botao **Cancelar**.
   - Autofocus no primeiro campo util em ate `50ms`.
 - **Controles de Formulario:**
   - Proibido usar classe `.btn` em `<input>`, `<select>` ou `<textarea>`. Usar sempre `.form-control`, `.form-select` e `.form-group`.
   - Nenhum `alert()`, `confirm()` ou `prompt()` nativo do navegador; substituir sempre por `ActionDialog`.
 - **Notificacoes & Undo:**
-  - **Floating Spring Pill:** toast central inferior (`bottom: 1.5rem; left: 50%`) com `z-index` acima dos modais (`>= 10000`), sem bloquear cabeçalhos ou botoes de fechar.
+  - **Floating Spring Pill:** toast central inferior (`bottom: 1.5rem; left: 50%`) com `z-index` acima dos modais (`>= 10000`), respeitando `env(safe-area-inset-bottom)` no mobile, limite maximo de 3 toasts comuns simultaneos (preservando sempre o pill de Undo ativo) e sem bloquear cabeçalhos ou botoes de fechar.
   - **Undo Toast (`Ctrl+Z`):** barra regressiva de 5 segundos ao mover status na bancada, retendo o gatilho automatico de WhatsApp `PRONTO` ate o fim da janela ou confirmacao.
 - **Spotlight Universal (`Ctrl+K`) & Combobox com Auto-Aprendizado:**
   - Busca instantanea por digito com navegacao `Seta Cima/Baixo`, `Enter` e `Esc`, oferecendo `+ Adicionar "[termo]"` inline para materiais, avarias e itens sem sair do modal ativo.
@@ -71,8 +71,8 @@ A interface rejeita o visual cinza generico e combina o acolhimento de uma ofici
 
 ## 5. Mapa de Atalhos & Orcamento de Cliques
 
-- **Atalhos Globais:** `F2` Caixa/PDV, `F3` Central WhatsApp, `F4` Nova OS, `F6` BI (em Gestao), `F7` QR Code LAN, `F8` Modo Foco, `F9` Central de Preferencias, `Ctrl+K` Spotlight Global, `Ctrl+Y` PDV Express, `Ctrl+Z` Desfazer status (5s), `Esc` Fechar modal.
-- **Atalhos de Bancada / Modo Foco Cirurgico:** `J`/`K` navegar cards, `1..5` mudar estagio, `P` imprimir OS direto, `Espaco` abrir prontuario da OS.
+- **Atalhos Globais:** `F2` Caixa/PDV, `F3` Central WhatsApp, `F4` Nova OS, `F6` BI (em Gestao), `F7` QR Code LAN, `F8` Modo Foco, `F9` Central de Preferencias, `Ctrl+K` Spotlight Global, `Ctrl+Y` PDV Express, `Ctrl+Z` Desfazer status (5s), `Ctrl+Enter` Salvar/Confirmar no modal ativo (`Ctrl+Shift+Enter` Salvar e Nova OS), `Esc` Fechar modal.
+- **Atalhos de Bancada / Modo Foco Cirurgico:** `J`/`K` navegar cards visiveis (com scroll automatico), `1..3` mudar estagio (`FILA`/`BANCADA`/`PRONTO`), `P` imprimir OS direto, `W` comprovante PNG WhatsApp, `E` entregar/quitar, `V` alternar Kanban/Lista, `F` Modo Cirurgico, `Espaco`/`Enter` abrir prontuario da OS.
 - **Leitor USB de Codigo de Barras/QR:** captura global de buffer rapido (`<95ms` entre teclas fora de inputs) abrindo direto a Quitacao (se `PRONTO` com saldo) ou Detalhe da OS.
 - **Metas de Cliques:** OS Express `<= 3` acoes; avancar status `1` clique; imprimir OS `1` clique; quitar + entregar `2` cliques; venda PDV `2` cliques; alternar Balcao/Gestao `1` clique.
 

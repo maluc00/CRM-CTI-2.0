@@ -34,6 +34,8 @@
   let campaignSubTab = 'pos_venda';
   let histSearch = '';
   let histCategory = 'ALL';
+  let histCtrl = null;
+  let histTimer = null;
 
   function resolveWhatsappRoute(routeId) {
     const raw = String(routeId || '').trim();
@@ -84,7 +86,7 @@
         const msg = res.api_error
           ? `API offline (${res.api_error}); link WhatsApp Web aberto como fallback.`
           : 'Mensagem pronta e WhatsApp Web aberto.';
-        Toast.show(msg, res.api_error ? 'warn' : 'ok', 3500);
+        Toast.show(msg, res.api_error ? 'info' : 'ok', 3500);
       } else {
         Toast.show(`Mensagem enviada automaticamente via ${res.dispatched_via}.`, 'ok');
       }
@@ -103,7 +105,7 @@
     return `
       <div class="segmented" style="margin-bottom:12px;">
         <button type="button" class="segmented-btn ${avisosFilter === 'todos' ? 'is-active' : ''}" data-av-filter="todos">Todos (${avisos.length})</button>
-        <button type="button" class="segmented-btn ${avisosFilter === 'prontos' ? 'is-active' : ''}" data-av-filter="prontos">Óculos Prontos (${prontos.length})</button>
+        <button type="button" class="segmented-btn ${avisosFilter === 'prontos' ? 'is-active' : ''}" data-av-filter="prontos">Prontos (${prontos.length})</button>
         ${orcs.length > 0 ? `<button type="button" class="segmented-btn ${avisosFilter === 'orcamentos' ? 'is-active' : ''}" data-av-filter="orcamentos">Orçamentos (${orcs.length})</button>` : ''}
       </div>
 
@@ -214,25 +216,8 @@
     `;
   }
 
-  function renderHistoricoTabHtml(histItems, escapeHtml) {
+  function renderHistoricoListHtml(histItems, escapeHtml) {
     return `
-      <section class="card card-pad" style="margin-bottom:14px;">
-        <div class="grid-2">
-          <div class="form-group">
-            <label class="form-label" for="wpp-hist-search">Buscar no Histórico</label>
-            <input id="wpp-hist-search" class="form-control" type="search" value="${escapeHtml(histSearch)}" placeholder="Cliente, telefone, OS ou trecho da mensagem..." />
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="wpp-hist-cat">Filtrar Categoria</label>
-            <select id="wpp-hist-cat" class="form-select">
-              ${[['ALL', 'Todas'], ['PRONTO', 'Pronto Retirada'], ['ORCAMENTO', 'Orçamentos'], ['POS_ENTREGA', 'Pós-Venda'], ['GARANTIA', 'Fim de Garantia'], ['REATIVACAO', 'Reativação'], ['ANIVERSARIANTE', 'Aniversário'], ['IGNORADO_FIXO', 'Fixos Bloqueados']].map(([v, l]) => `
-                <option value="${v}" ${histCategory === v ? 'selected' : ''}>${l}</option>
-              `).join('')}
-            </select>
-          </div>
-        </div>
-      </section>
-
       <section class="card">
         <div class="table-wrap">
           <table class="data-table">
@@ -265,6 +250,29 @@
           `).join('') || '<div class="empty-state"><span>Nenhum disparo encontrado para este filtro.</span></div>'}
         </div>
       </section>
+    `;
+  }
+
+  function renderHistoricoTabHtml(histItems, escapeHtml) {
+    return `
+      <section class="card card-pad" style="margin-bottom:14px;">
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="wpp-hist-search">Buscar no Histórico</label>
+            <input id="wpp-hist-search" class="form-control" type="search" value="${escapeHtml(histSearch)}" placeholder="Cliente, telefone, OS ou trecho da mensagem..." />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="wpp-hist-cat">Filtrar Categoria</label>
+            <select id="wpp-hist-cat" class="form-select">
+              ${[['ALL', 'Todas'], ['PRONTO', 'Pronto Retirada'], ['ORCAMENTO', 'Orçamentos'], ['POS_ENTREGA', 'Pós-Venda'], ['GARANTIA', 'Fim de Garantia'], ['REATIVACAO', 'Reativação'], ['ANIVERSARIANTE', 'Aniversário'], ['IGNORADO_FIXO', 'Fixos Bloqueados']].map(([v, l]) => `
+                <option value="${v}" ${histCategory === v ? 'selected' : ''}>${l}</option>
+              `).join('')}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <div id="wpp-hist-slot">${renderHistoricoListHtml(histItems, escapeHtml)}</div>
     `;
   }
 
@@ -316,20 +324,82 @@
 
       const bodyEl = container.querySelector('#wpp-hub-body');
       const reload = () => renderWhatsappHub(container, ctx);
+      const reloadSilent = () => renderWhatsappHub(container, { ...ctx, silent: true });
+      let lastHistItems = histRes.items || [];
 
-      if (activeTab === 'avisos') bodyEl.innerHTML = renderAvisosTabHtml(overview.avisos || [], escapeHtml);
-      else if (activeTab === 'campanhas') bodyEl.innerHTML = renderCampanhasTabHtml(overview.campanhas || {}, escapeHtml);
-      else if (activeTab === 'historico') bodyEl.innerHTML = renderHistoricoTabHtml(histRes.items || [], escapeHtml);
-      else if (activeTab === 'modelos' && isGestao) {
-        global.CTI_WPP_STUDIO.renderStudio(bodyEl, {
-          templates: tplRes?.templates || [],
-          config: cfgRes?.config || {},
-          tagsCatalog: overview.tags_catalog || [],
-          featuredTags: overview.featured_tags || [],
-          brandName: global.CTI_STATE.state.settings?.brand_name || 'CTI Pro Oficina',
-          onReload: reload
-        });
+      async function loadHistoryOnly() {
+        if (histCtrl) histCtrl.abort();
+        histCtrl = new AbortController();
+        const slot = bodyEl.querySelector('#wpp-hist-slot');
+        try {
+          const res = await global.CTI_API.get(
+            `/api/whatsapp/history?search=${encodeURIComponent(histSearch)}&categoria=${encodeURIComponent(histCategory)}`,
+            { signal: histCtrl.signal }
+          );
+          lastHistItems = res.items || [];
+          if (slot) slot.innerHTML = renderHistoricoListHtml(lastHistItems, escapeHtml);
+        } catch (err) {
+          if (err && (err.name === 'AbortError' || err.isAbort)) return;
+          if (slot) slot.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
+        }
       }
+
+      function renderCurrentTabBody() {
+        if (activeTab === 'avisos') bodyEl.innerHTML = renderAvisosTabHtml(overview.avisos || [], escapeHtml);
+        else if (activeTab === 'campanhas') bodyEl.innerHTML = renderCampanhasTabHtml(overview.campanhas || {}, escapeHtml);
+        else if (activeTab === 'historico') bodyEl.innerHTML = renderHistoricoTabHtml(lastHistItems, escapeHtml);
+        else if (activeTab === 'modelos' && isGestao) {
+          global.CTI_WPP_STUDIO.renderStudio(bodyEl, {
+            templates: tplRes?.templates || [],
+            config: cfgRes?.config || {},
+            tagsCatalog: overview.tags_catalog || [],
+            featuredTags: overview.featured_tags || [],
+            brandName: global.CTI_STATE.state.settings?.brand_name || 'CTI Pro Oficina',
+            onReload: reload
+          });
+        }
+
+        for (const b of bodyEl.querySelectorAll('[data-av-filter]')) {
+          b.addEventListener('click', () => {
+            avisosFilter = b.getAttribute('data-av-filter');
+            renderCurrentTabBody();
+          });
+        }
+        for (const b of bodyEl.querySelectorAll('[data-camp-sub]')) {
+          b.addEventListener('click', () => {
+            campaignSubTab = b.getAttribute('data-camp-sub');
+            renderCurrentTabBody();
+          });
+        }
+        for (const b of bodyEl.querySelectorAll('[data-send-gatilho]')) {
+          b.addEventListener('click', () => {
+            const osRaw = b.getAttribute('data-send-os');
+            triggerDispatch({
+              os_id: osRaw ? Number(osRaw) : null,
+              cliente_id: Number(b.getAttribute('data-send-cli')),
+              gatilho: b.getAttribute('data-send-gatilho')
+            }, reloadSilent, b);
+          });
+        }
+
+        const histInput = bodyEl.querySelector('#wpp-hist-search');
+        if (histInput) {
+          histInput.addEventListener('input', () => {
+            histSearch = histInput.value.trim();
+            clearTimeout(histTimer);
+            histTimer = setTimeout(loadHistoryOnly, 200);
+          });
+        }
+        const histSel = bodyEl.querySelector('#wpp-hist-cat');
+        if (histSel) {
+          histSel.addEventListener('change', () => {
+            histCategory = histSel.value;
+            loadHistoryOnly();
+          });
+        }
+      }
+
+      renderCurrentTabBody();
 
       for (const tabBtn of container.querySelectorAll('[data-wpp-tab]')) {
         tabBtn.addEventListener('click', () => {
@@ -343,48 +413,12 @@
         try {
           const res = await global.CTI_API.post('/api/whatsapp/run-rulers', {});
           Toast.show(`6 Réguas: ${res.enfileirados} enfileirados (${res.ignorados_fixo} fixos bloqueados).`, 'ok');
-          reload();
+          reloadSilent();
         } catch (err) {
           Toast.show(err.message, 'danger');
           runRulersBtn.disabled = false;
         }
       });
-
-      for (const b of bodyEl.querySelectorAll('[data-av-filter]')) {
-        b.addEventListener('click', () => { avisosFilter = b.getAttribute('data-av-filter'); reload(); });
-      }
-      for (const b of bodyEl.querySelectorAll('[data-camp-sub]')) {
-        b.addEventListener('click', () => { campaignSubTab = b.getAttribute('data-camp-sub'); reload(); });
-      }
-      for (const b of bodyEl.querySelectorAll('[data-send-gatilho]')) {
-        b.addEventListener('click', () => {
-          const osRaw = b.getAttribute('data-send-os');
-          triggerDispatch({
-            os_id: osRaw ? Number(osRaw) : null,
-            cliente_id: Number(b.getAttribute('data-send-cli')),
-            gatilho: b.getAttribute('data-send-gatilho')
-          }, reload, b);
-        });
-      }
-
-      const histInput = bodyEl.querySelector('#wpp-hist-search');
-      if (histInput) {
-        if (ctx._focusHistSearch) {
-          histInput.focus();
-          const len = histInput.value.length;
-          histInput.setSelectionRange(len, len);
-        }
-        let histTimer = null;
-        histInput.addEventListener('input', () => {
-          histSearch = histInput.value.trim();
-          clearTimeout(histTimer);
-          histTimer = setTimeout(() => renderWhatsappHub(container, { ...ctx, silent: true, _focusHistSearch: true }), 220);
-        });
-      }
-      const histSel = bodyEl.querySelector('#wpp-hist-cat');
-      if (histSel) {
-        histSel.addEventListener('change', () => { histCategory = histSel.value; reload(); });
-      }
     } catch (err) {
       container.innerHTML = `<div class="card card-pad"><p class="form-error">${escapeHtml(err.message)}</p></div>`;
     }

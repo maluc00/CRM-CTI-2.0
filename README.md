@@ -25,12 +25,12 @@ Não depende de internet nem de serviços em nuvem para funcionar. Internet só 
 
 ### Balcão (uso diário)
 
-- **Atendimento e ordens de serviço:** abertura de OS em três formatos (Express em uma linha, Completo e Lote), edição completa pós-abertura com re-baixa atômica de insumos, busca/autocompletar por nome no check-in, pagamentos em múltiplas formas (`1x` a `12x`, taxa PIX opcional, split, sinal, cortesia e desconto editável), **Fila de Atenção** compacta paginada com *"Ocultar hoje"*, e **cartão digital PNG tipográfico (2x Retina)** para envio via WhatsApp.
-- **Bancada:** visualização em Kanban e Lista paginada com navegação **Em Andamento** e **Histórico** paginado, barra compacta em 1 linha, avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), **Modo Cirúrgico** em 2 colunas e destaque para OS paradas acima de 72h.
+- **Atendimento e ordens de serviço:** abertura instantânea de OS (cache de catálogo em memória com invalidação via WebSocket) em três formatos (Express em uma linha, Completo e Lote), chips rápidos, `+ Novo Item` inline, câmera/observação rápida no modo `Express`, **`Salvar e Nova`** (`Ctrl+Shift+Enter`), edição completa pós-abertura com Spotlight e `10% PIX/Dinheiro`, busca/autocompletar por nome com proteção contra toque acidental no celular, pagamentos em múltiplas formas (`1x` a `12x`, taxa PIX opcional, split validado, troco preservado, sinal, cortesia e desconto editável), **Fila de Atenção** compacta paginada com **entrega/quitação em 1 clique** na linha de OS `PRONTO`, **KPIs acionáveis** (abrem a `Bancada` filtrada ou `Histórico` em `Hoje`), *"Ocultar hoje"*, e **cartão digital PNG tipográfico (2x Retina)** com abertura imediata e compartilhamento nativo no celular.
+- **Bancada:** visualização em Kanban e Lista paginada com navegação **Ativas** e **Histórico** paginado, navegação por teclado (`J`/`K`/`V`/`F`) 100% local com scroll automático, clique no corpo do card para abrir o prontuário, botão **`Pagar`** direto em `FILA`/`BANCADA`, botão **`Avisar`** em `PRONTO`, idade compacta (`Hoje`, `2d`), avanço de status em um clique, desfazer em até 5 segundos (`Ctrl+Z`), **Modo Cirúrgico** em 2 colunas com barra de ações fixa no mobile e destaque para OS paradas.
 - **Fluxo da OS:** `FILA` → `BANCADA` → `PRONTO` → `ENTREGUE`, com `CANCELADA` como saída a qualquer momento (`AGUARDANDO_PECA` preservado apenas para compatibilidade de dados legados).
-- **Clientes:** cadastro sem duplicidade com telefone normalizado (E.164), reutilização da última armação em 1 clique, detecção de linha fixa, busca sem acento, badges manuais/automáticas (ocultáveis na lista), prontuário completo e fotos antes/depois comprimidas em WebP.
-- **Caixa e PDV:** **Resumo do Turno** unificado em 1 card horizontal com quebra de taxas por modalidade (`Espécie`, `PIX`, `Débito`, `Crédito 1x`, `Parcelado 2x–5x / 6x+`), motor central de taxas (`1x–12x` + PIX opcional com snapshot imutável), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`) com troco rápido, QR Code PIX gerado localmente (BRCode EMVCo), sangria, suprimento, estorno exato e fechamento cego por contagem de cédulas e moedas.
-- **Avisos de WhatsApp:** fila focada em OS prontas e réguas de retorno (pós-venda, fim de garantia, reativação, aniversariantes), histórico de envios, editor de mensagens com variações (spintax) e tags dinâmicas.
+- **Clientes:** cadastro sem duplicidade com telefone normalizado (E.164), atalho direto **`+ OS`** em 1 clique na lista (herdando o cliente), reutilização da última armação em 1 clique, detecção de linha fixa, busca sem acento, filtro de garantia ativa clicável no dossiê, badges manuais/automáticas (ocultáveis na lista), prontuário completo e fotos antes/depois comprimidas em WebP atualizadas *in-place*.
+- **Caixa e PDV:** **Resumo do Turno** unificado em 1 card horizontal com quebra de taxas por modalidade (`Espécie`, `PIX`, `Débito`, `Crédito 1x`, `Parcelado 2x–5x / 6x+`), conferência otimista sem perder o scroll (`morphHtml`), histórico sob demanda, motor central de taxas (`1x–12x` + PIX opcional com snapshot imutável), venda avulsa e baixa de OS pelo PDV (`Ctrl+Y`) com **desconto rápido e `10% PIX/Dinheiro` na aba `Pendências`**, troco rápido inteligente, QR Code PIX local com cache/debounce (BRCode EMVCo), sangria, suprimento, estorno exato e fechamento cego por contagem de cédulas com navegação por `Enter`.
+- **Avisos de WhatsApp:** fila focada em OS prontas e réguas de retorno (pós-venda, fim de garantia, reativação, aniversariantes), filtros locais instantâneos, histórico com busca isolada (`AbortController`), editor de mensagens com variações (spintax) e tags dinâmicas.
 
 ### Gestão (acesso restrito)
 
@@ -144,8 +144,9 @@ A conexão é HTTP simples dentro da rede local.
 | `F9` | Configurações (Modo Gestão) ou menu do usuário (Modo Balcão) |
 | `Ctrl+K` | Busca global (OS, clientes, catálogo, comandos e barra de atalhos) |
 | `Ctrl+Y` | PDV |
+| `Ctrl+Enter` / `Ctrl+Shift+Enter` | Salvar/confirmar no modal ativo (`Ctrl+Shift+Enter`: Salvar e Nova OS) |
 | `Ctrl+Z` | Desfazer a última mudança de status na bancada |
-| `Esc` | Fecha o modal aberto |
+| `Esc` | Fecha o modal aberto (ou menus/popovers) |
 
 Leitores de código de barras e QR Code USB são reconhecidos automaticamente.
 

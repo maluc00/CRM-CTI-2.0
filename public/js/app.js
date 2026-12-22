@@ -112,17 +112,19 @@
     });
   }
 
+  function openNewOsModal() {
+    global.CTI_MODAL_CHECKIN.open({
+      onCreated: () => {
+        global.CTI_STATE.markLocalAction?.(700);
+        renderAppShell({ forceViewRender: true, silent: true });
+      }
+    });
+  }
+
   function openMobileDrawer() {
     return global.CTI_SHELL_HELPERS.openMobileDrawer({
-      nav: getNavConfig(),
-      state: global.CTI_STATE.state,
-      navigate,
-      toggleBalcaoGestaoMode,
-      openLanQrModal,
-      openPdvModal,
-      triggerSpotlight,
-      openNewOs: () => global.CTI_MODAL_CHECKIN.open({ onCreated: () => renderAppShell({ forceViewRender: true, silent: true }) }),
-      doLogout
+      nav: getNavConfig(), state: global.CTI_STATE.state, navigate, toggleBalcaoGestaoMode,
+      openLanQrModal, openPdvModal, triggerSpotlight, openNewOs: openNewOsModal, doLogout
     });
   }
 
@@ -164,7 +166,7 @@
       toggleFocusShortcut,
       refreshView: () => renderAppShell({ forceViewRender: true, silent: false }),
       doLogout,
-      openNewOs: () => global.CTI_MODAL_CHECKIN.open({ onCreated: () => renderAppShell({ forceViewRender: true, silent: true }) }),
+      openNewOs: openNewOsModal,
       openUpdateAlert: () => global.CTI_VIEW_GESTAO_UPDATER?.openUpdateWizardModal({
         updaterData: gestaoAlerts.updaterData,
         weeklyReminder: gestaoAlerts.weeklyReminder,
@@ -225,15 +227,19 @@
             </button>
           </div>
 
-          ${isHybrid ? `
-            <div class="sidebar-quick-actions">
+          <div class="sidebar-quick-actions hide-mobile" style="display:flex; flex-direction:column; gap:8px;">
+            <button type="button" class="btn btn-accent btn-sm" id="btn-sidebar-nova-os" data-nav-tooltip="Nova OS (F4)" style="width:100%; justify-content:center;">
+              <span class="icon">${icon('plus')}</span>
+              <span class="sidebar-quick-label">Nova OS</span>
+            </button>
+            ${isHybrid ? `
               <div class="segmented sidebar-quick-label" style="width:100%;">
                 <button type="button" class="segmented-btn ${state.domainFilter === 'ALL' ? 'is-active' : ''}" data-dom-filter="ALL" style="flex:1;">Todos</button>
                 <button type="button" class="segmented-btn ${state.domainFilter === 'OPTICA' ? 'is-active' : ''}" data-dom-filter="OPTICA" style="flex:1;">Óptica</button>
                 <button type="button" class="segmented-btn ${state.domainFilter === 'CUTELARIA' ? 'is-active' : ''}" data-dom-filter="CUTELARIA" style="flex:1;">Afiação</button>
               </div>
-            </div>
-          ` : ''}
+            ` : ''}
+          </div>
 
           <div class="nav-scroll">
             <div class="nav-group">
@@ -463,24 +469,14 @@
 
   function bindGlobalHotkeys() {
     document.addEventListener('keydown', (ev) => {
+      const hasModal = Boolean(global.CTI_UI?.ModalManager?.hasOpen?.());
       if (ev.key === 'Escape') {
         if (global.CTI_UI.ModalManager.closeTop()) ev.preventDefault();
         return;
       }
-
       if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'd') {
         ev.preventDefault();
         if (global.CTI_STATE.state.operator) global.CTI_TELEMETRY?.openTelemetryModal();
-        return;
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
-        ev.preventDefault();
-        if (global.CTI_STATE.state.operator) triggerSpotlight();
-        return;
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') {
-        ev.preventDefault();
-        if (global.CTI_STATE.state.operator) openPdvModal({ tab: 'pendencias' });
         return;
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
@@ -490,14 +486,17 @@
         }
         return;
       }
-
+      if (hasModal) {
+        const low = ev.key.toLowerCase();
+        if (((ev.ctrlKey || ev.metaKey) && (low === 'k' || low === 'y')) || ['F2', 'F3', 'F4', 'F6', 'F7', 'F8', 'F9'].includes(ev.key)) ev.preventDefault();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if (global.CTI_STATE.state.operator) triggerSpotlight(); return; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); if (global.CTI_STATE.state.operator) openPdvModal({ tab: 'pendencias' }); return; }
       if (!global.CTI_STATE.state.operator) return;
       if (ev.key === 'F2') { ev.preventDefault(); navigate('caixa'); }
       else if (ev.key === 'F3') { ev.preventDefault(); navigate('whatsapp'); }
-      else if (ev.key === 'F4') {
-        ev.preventDefault();
-        global.CTI_MODAL_CHECKIN.open({ onCreated: () => renderAppShell({ forceViewRender: true, silent: true }) });
-      }
+      else if (ev.key === 'F4') { ev.preventDefault(); openNewOsModal(); }
       else if (ev.key === 'F6' && global.CTI_STATE.state.activeMode === 'GESTAO') { ev.preventDefault(); navigate('bi'); }
       else if (ev.key === 'F7') { ev.preventDefault(); openLanQrModal(); }
       else if (ev.key === 'F8') { ev.preventDefault(); toggleFocusShortcut(); }
@@ -576,11 +575,12 @@
   });
   global.CTI_STATE.bindScannerCapture((osCode) => {
     if (!global.CTI_STATE.state.operator) return;
+    if (global.CTI_UI?.ModalManager?.hasOpen?.()) {
+      global.CTI_UI.Toast?.show(`Feche o modal atual antes de bipar ${osCode}.`, 'info', 2200);
+      return;
+    }
     global.CTI_AUDIO?.playScan();
-    global.CTI_MODAL_OS_DETAIL.open(osCode, {
-      openSettlement: true,
-      onUpdated: () => renderAppShell({ forceViewRender: true, silent: true })
-    });
+    global.CTI_MODAL_OS_DETAIL.open(osCode, { openSettlement: true, onUpdated: () => renderAppShell({ forceViewRender: true, silent: true }) });
   });
 
   bindGlobalHotkeys();

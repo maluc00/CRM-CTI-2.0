@@ -204,8 +204,9 @@
       if (!action) return;
       closeDropdown();
       if (action.kind === 'pick') {
-        input.value = action.item.label;
+        input.value = opts.clearOnSelect ? '' : action.item.label;
         if (opts.onSelect) opts.onSelect(action.item);
+        if (opts.keepFocusOnSelect && document.contains(input)) input.focus();
         return;
       }
       if (action.kind === 'create' && opts.onCreate) {
@@ -215,8 +216,9 @@
           const idx = items.findIndex((it) => normalizeText(it.label) === normCreated);
           if (idx >= 0) items[idx] = created;
           else items.unshift(created);
-          input.value = created.label;
+          input.value = opts.clearOnSelect ? '' : created.label;
           if (opts.onSelect) opts.onSelect(created);
+          if (opts.keepFocusOnSelect && document.contains(input)) input.focus();
         }
       }
     }
@@ -264,8 +266,22 @@
       }
 
       for (const btn of dropdown.querySelectorAll('[data-act-idx]')) {
+        let startY = null;
         btn.addEventListener('mousedown', (ev) => {
           ev.preventDefault();
+        });
+        btn.addEventListener('pointerdown', (ev) => {
+          if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+          startY = ev.clientY;
+        });
+        btn.addEventListener('pointercancel', () => {
+          startY = null;
+        });
+        btn.addEventListener('pointerup', (ev) => {
+          if (startY === null) return;
+          const deltaY = Math.abs(ev.clientY - startY);
+          startY = null;
+          if (deltaY >= 8) return;
           const act = currentActions[Number(btn.getAttribute('data-act-idx'))];
           runAction(act);
         });
@@ -296,7 +312,7 @@
         ev.preventDefault();
         selectedIdx = (selectedIdx - 1 + Math.max(1, currentActions.length)) % Math.max(1, currentActions.length);
         renderDropdown();
-      } else if (ev.key === 'Enter' && currentActions[selectedIdx]) {
+      } else if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey && currentActions[selectedIdx]) {
         ev.preventDefault();
         runAction(currentActions[selectedIdx]);
       } else if (ev.key === 'Escape') {

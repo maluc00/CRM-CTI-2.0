@@ -421,76 +421,132 @@
   async function openReceiptShareModal(osId, opts = {}) {
     const { ModalManager, escapeHtml, Toast } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
-
-    let previewRes;
-    try {
-      previewRes = await global.CTI_API.get(`/api/printer/os/${osId}/preview?paper_width=80mm&doc_type=CLIENT_DIGITAL`);
-    } catch (err) {
-      Toast.show(err.message, 'danger');
-      return;
-    }
-
-    const payload = previewRes.payload || {};
     const order = opts.order || null;
-    const rendered = await renderReceiptCanvas(payload);
     const hasPhone = Boolean(order?.cliente_telefone && !/\+550000000000/.test(order.cliente_telefone));
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(global.navigator?.userAgent || '')
+      || (Number(global.navigator?.maxTouchPoints || 0) > 1 && global.innerWidth < 900);
+
+    let isClosed = false;
+    let payload = null;
+    let rendered = null;
 
     ModalManager.open({
       size: 'md',
-      title: `Comprovante WhatsApp — ${payload.codigo_os || ''}`,
+      title: `Comprovante WhatsApp${order?.codigo_os ? ` — ${order.codigo_os}` : ''}`,
       subtitle: 'Cartão digital em alta resolução pronto para enviar ou colar (Ctrl+V)',
       guardDirty: false,
       bodyHtml: `
-        <div style="display:flex; flex-direction:column; align-items:center; gap:12px;">
-          <div style="max-height:62vh; overflow:auto; border:1px solid var(--border-subtle); border-radius:12px; background:#F3F0EA; padding:6px;">
-            <img src="${rendered.dataUrl}" alt="Comprovante ${escapeHtml(payload.codigo_os || '')}" style="max-width:360px; width:100%; height:auto; display:block; border-radius:8px;" />
+        <div id="rcp-body-mount" style="display:flex; flex-direction:column; align-items:center; gap:12px;">
+          <div class="card card-pad" style="width:100%; max-width:360px; text-align:center; background:var(--bg-elevated);">
+            <span class="form-hint">Gerando comprovante...</span>
           </div>
-          <span class="form-hint">Ao clicar em "Enviar no WhatsApp", o cartão PNG é copiado para sua área de transferência.</span>
         </div>
       `,
       footerHtml: `
-        <button type="button" class="btn btn-sm" data-rcp-dl><span class="icon">${icon('download')}</span><span>Baixar PNG</span></button>
-        <button type="button" class="btn btn-sm" data-rcp-copy><span class="icon">${icon('copy')}</span><span>Copiar Imagem</span></button>
-        <button type="button" class="btn btn-accent" data-rcp-wpp ${order && !hasPhone ? 'disabled title="Cliente sem telefone celular"' : ''}><span class="icon">${icon('send')}</span><span>Enviar no WhatsApp</span></button>
+        <button type="button" class="btn btn-sm" data-rcp-dl disabled><span class="icon">${icon('download')}</span><span>Baixar PNG</span></button>
+        <button type="button" class="btn btn-sm" data-rcp-copy disabled><span class="icon">${icon('copy')}</span><span>Copiar Imagem</span></button>
+        <button type="button" class="btn btn-accent" data-rcp-wpp disabled data-autofocus ${order && !hasPhone ? 'title="Cliente sem telefone celular"' : ''}><span class="icon">${icon('send')}</span><span>Enviar no WhatsApp</span></button>
       `,
-      onMount: (win) => {
-        win.querySelector('[data-rcp-dl]').addEventListener('click', () => {
-          downloadReceiptPng(rendered.dataUrl, payload.codigo_os);
+      onClose: () => {
+        isClosed = true;
+      },
+      onMount: async (win, ctrl) => {
+        const bodyMount = win.querySelector('#rcp-body-mount');
+        const titleEl = win.querySelector('.modal-title');
+        const dlBtn = win.querySelector('[data-rcp-dl]');
+        const copyBtn = win.querySelector('[data-rcp-copy]');
+        const wppBtn = win.querySelector('[data-rcp-wpp]');
+
+        const runFallbackApiSend = async () => {
+          const res = await global.CTI_API.post('/api/whatsapp/send', {
+            os_id: osId,
+            gatilho: 'COMPROVANTE_INICIO',
+            media_base64: rendered.dataUrl,
+            media_filename: `Comprovante-${payload.codigo_os || osId}.png`
+          });
+          if (String(res.dispatched_via || '').startsWith('API_')) {
+            Toast.show(`Comprovante PNG enviado via ${res.dispatched_via}!`, 'ok');
+            ctrl.close();
+            return;
+          }
+          const copied = await copyReceiptImage(rendered.blob);
+          if (res.wa_url) global.open(res.wa_url, '_blank', 'noopener');
+          Toast.show(
+            copied ? 'Cartão copiado! Cole (Ctrl+V) no WhatsApp do cliente.' : 'WhatsApp aberto! Baixe o PNG para anexar.',
+            'ok',
+            4200
+          );
+          ctrl.close();
+        };
+
+        dlBtn.addEventListener('click', () => {
+          if (!rendered) return;
+          downloadReceiptPng(rendered.dataUrl, payload?.codigo_os);
           Toast.show('PNG baixado.', 'ok', 2000);
         });
 
-        win.querySelector('[data-rcp-copy]').addEventListener('click', async () => {
+        copyBtn.addEventListener('click', async () => {
+          if (!rendered) return;
           const ok = await copyReceiptImage(rendered.blob);
           Toast.show(ok ? 'Imagem copiada! Cole com Ctrl+V.' : 'Use "Baixar PNG" neste navegador.', ok ? 'ok' : 'warn');
         });
 
-        const wppBtn = win.querySelector('[data-rcp-wpp]');
         wppBtn.addEventListener('click', async () => {
+          if (!rendered || !payload) return;
           wppBtn.disabled = true;
           try {
-            const res = await global.CTI_API.post('/api/whatsapp/send', {
-              os_id: osId,
-              gatilho: 'COMPROVANTE_INICIO',
-              media_base64: rendered.dataUrl,
-              media_filename: `Comprovante-${payload.codigo_os || osId}.png`
-            });
-            if (String(res.dispatched_via || '').startsWith('API_')) {
-              Toast.show(`Comprovante PNG enviado via ${res.dispatched_via}!`, 'ok');
-            } else {
-              const copied = await copyReceiptImage(rendered.blob);
-              if (res.wa_url) global.open(res.wa_url, '_blank', 'noopener');
-              Toast.show(
-                copied ? 'Cartão copiado! Cole (Ctrl+V) no WhatsApp do cliente.' : 'WhatsApp aberto! Baixe o PNG para anexar.',
-                'ok',
-                4200
-              );
+            if (isMobile && rendered.blob && typeof global.File === 'function' && typeof global.navigator?.canShare === 'function') {
+              const safeCode = String(payload.codigo_os || osId).replace(/[^a-zA-Z0-9_-]/g, '');
+              const pngFile = new global.File([rendered.blob], `Comprovante-${safeCode}.png`, { type: 'image/png' });
+              if (global.navigator.canShare({ files: [pngFile] })) {
+                try {
+                  await global.navigator.share({
+                    files: [pngFile],
+                    title: `Comprovante ${payload.codigo_os || osId}`
+                  });
+                  Toast.show('Comprovante compartilhado.', 'ok', 2600);
+                  ctrl.close();
+                  return;
+                } catch (_shareErr) {
+                  // Fallback para envio via API / wa_url se o usuário cancelar ou navegador recusar
+                }
+              }
             }
+            await runFallbackApiSend();
           } catch (err) {
             Toast.show(err.message, 'danger');
-          } finally {
-            wppBtn.disabled = false;
+            if (!isClosed) wppBtn.disabled = false;
           }
         });
+
+        try {
+          const previewRes = await global.CTI_API.get(`/api/printer/os/${osId}/preview?paper_width=80mm&doc_type=CLIENT_DIGITAL`);
+          if (isClosed) return;
+          payload = previewRes.payload || {};
+          rendered = await renderReceiptCanvas(payload);
+          if (isClosed) return;
+          if (titleEl) titleEl.textContent = `Comprovante WhatsApp — ${payload.codigo_os || ''}`;
+          if (bodyMount) {
+            bodyMount.innerHTML = `
+              <div style="max-height:62vh; overflow:auto; border:1px solid var(--border-subtle); border-radius:12px; background:#F3F0EA; padding:6px;">
+                <img src="${rendered.dataUrl}" alt="Comprovante ${escapeHtml(payload.codigo_os || '')}" style="max-width:360px; width:100%; height:auto; display:block; border-radius:8px;" />
+              </div>
+              <span class="form-hint">${isMobile ? 'No celular, o botão abre o compartilhamento nativo da imagem PNG.' : 'Ao clicar em "Enviar no WhatsApp", o cartão PNG é copiado para sua área de transferência.'}</span>
+            `;
+          }
+          dlBtn.disabled = false;
+          copyBtn.disabled = false;
+          if (!order || hasPhone) {
+            wppBtn.disabled = false;
+            if (!isMobile) setTimeout(() => { if (!isClosed) wppBtn.focus(); }, 20);
+          }
+        } catch (err) {
+          if (isClosed) return;
+          if (bodyMount) {
+            bodyMount.innerHTML = `<p class="form-error">${escapeHtml(err.message || 'Falha ao gerar comprovante.')}</p>`;
+          }
+          Toast.show(err.message || 'Falha ao gerar comprovante.', 'danger');
+        }
       }
     });
   }

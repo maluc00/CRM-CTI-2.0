@@ -17,6 +17,7 @@
   let stageFilter = 'ALL';
   let typeFilter = 'ALL';
   let priorityFilter = 'ALL';
+  let lastActiveId = null;
 
   function norm(txt) {
     return String(txt || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -140,6 +141,13 @@
 
     const activeIdx = Math.max(0, filtered.findIndex((o) => o.id === selectedId));
     const cur = filtered[activeIdx] || filtered[0];
+    if (cur && cur.id !== lastActiveId) {
+      lastActiveId = cur.id;
+      setTimeout(() => {
+        const el = document.querySelector('.surgical-queue-item.is-active');
+        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+      }, 0);
+    }
 
     return `
       ${filterBarHtml}
@@ -160,7 +168,7 @@
         <section class="card surgical-hud-card">
           <div class="list-card-top">
             <div>
-              <span class="eyebrow">Modo Cirúrgico (${activeIdx + 1} de ${filtered.length} | J/K navega | 1-3 estágio | P imprimir | Espaço detalhe)</span>
+              <span class="eyebrow">Modo Cirúrgico (${activeIdx + 1} de ${filtered.length} | J/K navega | 1-3 estágio | P imprimir | W WPP | Espaço detalhe)</span>
               <h2 class="surgical-title mono">${escapeHtml(cur.codigo_os)} - ${escapeHtml(cur.cliente_nome)}</h2>
               <p class="form-hint">${escapeHtml(domainLabels[cur.dominio] || cur.dominio)} | Entrada: ${escapeHtml(formatDateBr(cur.criado_em))}${Number(cur.total_fotos || 0) > 0 ? ` | ${cur.total_fotos} foto(s)` : ''}</p>
             </div>
@@ -188,13 +196,13 @@
 
           ${(cur.estado_lentes || []).length > 0 ? `<div class="warranty-alert-box"><span>Risco em lentes: ${escapeHtml(cur.estado_lentes.join(', '))}</span></div>` : ''}
 
-          <div class="os-card-actions">
+          <div class="os-card-actions surgical-actions-bar">
             <div class="module-actions">
               <button type="button" class="btn btn-sm" data-surgical-prev>Anterior (K)</button>
               <button type="button" class="btn btn-sm" data-surgical-next>Próxima (J)</button>
               <button type="button" class="btn btn-sm" data-os-open="${cur.id}">Prontuário</button>
               <button type="button" class="btn btn-sm" data-os-print="${cur.id}">Imprimir</button>
-              <button type="button" class="btn btn-sm" data-os-wpp="${cur.id}">Comprovante WPP</button>
+              <button type="button" class="btn btn-sm" data-os-wpp="${cur.id}">WPP</button>
             </div>
             <div class="module-actions">${renderActions(cur)}</div>
           </div>
