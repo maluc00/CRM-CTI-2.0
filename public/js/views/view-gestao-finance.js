@@ -178,9 +178,9 @@
     const subTabsHtml = `
       <div class="module-toolbar">
         <div class="module-tabs" style="border-bottom:none; padding-bottom:0;">
-          <button type="button" class="module-tab-btn ${costSubTab === 'contas' ? 'active' : ''}" data-cost-tab="contas">Contas & Despesas</button>
-          <button type="button" class="module-tab-btn ${costSubTab === 'reposicao' ? 'active' : ''}" data-cost-tab="reposicao">Reposição & Equipamentos</button>
-          <button type="button" class="module-tab-btn ${costSubTab === 'fechamento' ? 'active' : ''}" data-cost-tab="fechamento">DRE & Fechamento</button>
+          <button type="button" class="module-tab-btn ${costSubTab === 'contas' ? 'active' : ''}" data-cost-tab="contas">O Que Pagar</button>
+          <button type="button" class="module-tab-btn ${costSubTab === 'fechamento' ? 'active' : ''}" data-cost-tab="fechamento">Extrato do Mês</button>
+          <button type="button" class="module-tab-btn ${costSubTab === 'reposicao' ? 'active' : ''}" data-cost-tab="reposicao" title="Reposição de estoque e manutenção preventiva">Oficina (Mais)</button>
         </div>
         ${costSubTab === 'contas' ? `<button type="button" class="btn btn-accent" id="btn-new-payable"><span class="icon">${icon('plus')}</span><span>Nova Conta</span></button>` : ''}
       </div>
@@ -208,23 +208,17 @@
         ${subTabsHtml}
         <section class="semaphore-banner ${semClass}">
           <div>
-            <span class="eyebrow">Semáforo de Liquidez (15 dias)</span>
-            <h2 class="modal-title">Status: ${escapeHtml(SEMAFORO_LABELS[proj.semaforo] || 'Confortável')}</h2>
-            <p class="form-hint">Horizonte até ${escapeHtml(formatDateBr(proj.horizonte_15d))}${proj.vencidas_count > 0 ? ` | ${proj.vencidas_count} conta(s) vencida(s)` : ''}</p>
+            <span class="eyebrow">Previsão dos próximos 15 dias</span>
+            <h2 class="modal-title">${escapeHtml(SEMAFORO_LABELS[proj.semaforo] || 'Confortável')} · Saldo projetado: <span class="mono">${formatMoney(proj.saldo_projetado)}</span></h2>
+            <p class="form-hint">Hoje no caixa: ${formatMoney(proj.caixa_liquido_atual)} · A receber OS: ${formatMoney(proj.a_receber_os)} · Contas 15d: ${formatMoney(proj.contas_15d)}</p>
           </div>
-          <div class="module-actions">
-            ${proj.vencidas_count > 0 ? `<span class="badge badge-danger mono">${proj.vencidas_count} vencida(s)</span>` : ''}
-            <span class="badge mono">Caixa: ${formatMoney(proj.caixa_liquido_atual)}</span>
-            <span class="badge mono">Receber OS: ${formatMoney(proj.a_receber_os)}</span>
-            <span class="badge mono">Contas 15d: ${formatMoney(proj.contas_15d)}</span>
-            <span class="badge badge-accent mono">Projetado: ${formatMoney(proj.saldo_projetado)}</span>
-          </div>
+          ${proj.vencidas_count > 0 ? `<span class="badge badge-danger mono">${proj.vencidas_count} vencida(s)</span>` : '<span class="badge badge-ok">Sem atrasos</span>'}
         </section>
 
         <div class="module-tabs">
           ${[
-            ['PENDENTE', 'Pendentes'],
             ['VENCIDAS', 'Vencidas'],
+            ['PENDENTE', 'Próximas (Em aberto)'],
             ['PAGO', 'Pagas'],
             ['ALL', 'Todas']
           ].map(([k, lbl]) => `

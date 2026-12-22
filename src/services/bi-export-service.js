@@ -298,6 +298,7 @@ function generateBiCsvString(db, query = {}) {
 }
 
 module.exports = {
+  PdfDocBuilder,
   generateBiPdfBuffer,
   generateBiXlsxBuffer,
   generateBiCsvString

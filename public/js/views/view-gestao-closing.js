@@ -263,46 +263,67 @@
       container.innerHTML = `
         <div class="card card-pad" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
           <div class="module-actions">
-            <label class="form-label" for="cl-competencia" style="margin:0;">Mês de Fechamento</label>
+            <label class="form-label" for="cl-competencia" style="margin:0;">Mês</label>
             <input id="cl-competencia" class="form-control mono" type="month" style="width:165px;" value="${escapeHtml(data.competencia)}" />
-            ${data.fechamento_salvo ? `<span class="badge badge-ok">Fechado em ${escapeHtml(fmtDateBr(data.fechamento_salvo.fechado_em))}</span>` : '<span class="badge badge-warn">Em aberto (prévia ao vivo)</span>'}
+            ${data.fechamento_salvo ? `<span class="badge badge-ok">Fechado em ${escapeHtml(fmtDateBr(data.fechamento_salvo.fechado_em))}</span>` : '<span class="badge badge-warn">Prévia ao vivo</span>'}
           </div>
           <div class="module-actions">
-            <input id="cl-obs" class="form-control" style="width:240px;" type="text" placeholder="Observação do mês (opcional)" value="${escapeHtml(data.fechamento_salvo?.observacoes || '')}" />
-            <button type="button" class="btn btn-accent" id="btn-save-closing">${data.fechamento_salvo ? 'Atualizar Fechamento' : 'Concluir Fechamento do Mês'}</button>
+            <a class="btn btn-sm" href="/api/costs/monthly-closing/pdf?competencia=${encodeURIComponent(data.competencia)}" target="_blank" rel="noopener">Exportar PDF</a>
+            <input id="cl-obs" class="form-control" style="width:210px;" type="text" placeholder="Nota do mês (opcional)" value="${escapeHtml(data.fechamento_salvo?.observacoes || '')}" />
+            <button type="button" class="btn btn-accent btn-sm" id="btn-save-closing">${data.fechamento_salvo ? 'Atualizar Fechamento' : 'Salvar Fechamento'}</button>
           </div>
         </div>
 
-        <section class="kpi-grid" style="margin-bottom:12px;">
-          <article class="card kpi-card"><span class="eyebrow">Entrou (Bruto)</span><strong class="kpi-value mono">${fmtMoney(ent.receita_bruta)}</strong><span class="kpi-foot">Pós taxas: ${fmtMoney(ent.receita_liquida)}</span></article>
-          <article class="card kpi-card"><span class="eyebrow">Já Saiu (Caixa)</span><strong class="kpi-value mono">${fmtMoney(Number(sai.despesas_pagas || 0) + Number(sai.custo_bom || 0) + Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0) + Number(ent.taxas_cartao || 0))}</strong><span class="kpi-foot">Contas: ${fmtMoney(sai.despesas_pagas)} | Mat.: ${fmtMoney(sai.custo_bom)}</span></article>
-          <article class="card kpi-card"><span class="eyebrow">Resultado Real</span><strong class="kpi-value mono ${Number(res.lucro_liquido || 0) >= 0 ? 'bi-delta-pos' : 'bi-delta-neg'}">${fmtMoney(res.lucro_liquido)}</strong><span class="kpi-foot">Margem: ${fmtPct(res.margem_pct)} · Em aberto: ${fmtMoney(sai.despesas_pendentes)}</span></article>
-          <article class="card kpi-card"><span class="eyebrow">Livre p/ Retirada</span><strong class="kpi-value mono">${fmtMoney(res.saldo_livre_prolabore)}</strong><span class="kpi-foot">Reserva estoque sug.: ${fmtMoney(res.reserva_estoque_sugerida)}</span></article>
-        </section>
-
-        <section class="card card-pad auth-form" style="margin-bottom:12px;">
-          <div class="list-card-top" style="flex-wrap:wrap;">
+        <div class="grid-2" style="margin-bottom:12px; align-items:start;">
+          <section class="card card-pad auth-form">
             <div>
-              <strong>Cascata DRE do Mês (Regime de Caixa)</strong>
-              <p class="form-hint">Somente o que já entrou e já saiu no período. Contas ainda em aberto aparecem separadas abaixo.</p>
+              <strong>Extrato do Mês (${escapeHtml(data.competencia)})</strong>
+              <p class="form-hint">Leitura simples do que realmente entrou e saiu no período.</p>
             </div>
-            <span class="badge mono">${escapeHtml(data.competencia)}</span>
-          </div>
-          ${global.CTI_DASH_SVG.renderDreWaterfallSvg({
-            receita_bruta: ent.receita_bruta,
-            taxas_cartao: ent.taxas_cartao,
-            custo_bom: sai.custo_bom,
-            despesas_pagas: sai.despesas_pagas,
-            comissoes_pagas: sai.comissoes_pagas,
-            custo_nao_qualidade: sai.custo_nao_qualidade
-          })}
-          <div class="dash-liq-summary" style="padding:8px 10px;">
-            <div><span class="form-hint">Taxas Cartão</span><strong class="mono">${fmtMoney(ent.taxas_cartao)}</strong></div>
-            <div><span class="form-hint">Materiais OS</span><strong class="mono">${fmtMoney(sai.custo_bom)}</strong></div>
-            <div><span class="form-hint">Contas Pagas</span><strong class="mono">${fmtMoney(sai.despesas_pagas)}</strong></div>
-            <div><span class="form-hint">Comissões / Retrab.</span><strong class="mono">${fmtMoney(Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0))}</strong></div>
-          </div>
-        </section>
+            <div class="dre-statement-list">
+              <div class="dre-statement-row is-plus">
+                <span><strong>Entrou na oficina (+)</strong></span>
+                <strong class="mono">${fmtMoney(ent.receita_bruta)}</strong>
+              </div>
+              <div class="dre-statement-row is-minus">
+                <span>Taxas da maquininha / PIX (-)</span>
+                <span class="mono">- ${fmtMoney(ent.taxas_cartao)}</span>
+              </div>
+              <div class="dre-statement-row is-minus">
+                <span>Materiais e insumos usados (-)</span>
+                <span class="mono">- ${fmtMoney(sai.custo_bom)}</span>
+              </div>
+              <div class="dre-statement-row is-minus">
+                <span>Contas e despesas pagas (-)</span>
+                <span class="mono">- ${fmtMoney(sai.despesas_pagas)}</span>
+              </div>
+              <div class="dre-statement-row is-minus">
+                <span>Comissões e retrabalhos (-)</span>
+                <span class="mono">- ${fmtMoney(Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0))}</span>
+              </div>
+              <div class="dre-statement-row is-total">
+                <span>Sobrou no bolso (=)</span>
+                <strong class="mono ${Number(res.lucro_liquido || 0) >= 0 ? 'bi-delta-pos' : 'bi-delta-neg'}">${fmtMoney(res.lucro_liquido)} (${fmtPct(res.margem_pct)})</strong>
+              </div>
+            </div>
+            <div class="list-card-top form-hint">
+              <span>Livre p/ retirada (após reserva de estoque): <strong class="mono">${fmtMoney(res.saldo_livre_prolabore)}</strong></span>
+              <span>Em aberto: <strong class="mono">${fmtMoney(sai.despesas_pendentes)}</strong></span>
+            </div>
+          </section>
+
+          <section class="card card-pad auth-form">
+            <strong>Visão Gráfica do Mês</strong>
+            ${global.CTI_DASH_SVG.renderDreWaterfallSvg({
+              receita_bruta: ent.receita_bruta,
+              taxas_cartao: ent.taxas_cartao,
+              custo_bom: sai.custo_bom,
+              despesas_pagas: sai.despesas_pagas,
+              comissoes_pagas: sai.comissoes_pagas,
+              custo_nao_qualidade: sai.custo_nao_qualidade
+            })}
+          </section>
+        </div>
 
         <div class="grid-2">
           <section class="card card-pad auth-form">

@@ -14,6 +14,8 @@ const {
   listClosedShifts,
   getShiftXray
 } = require('../services/cash-service');
+const { formatBrl } = require('../utils/money');
+const { PdfDocBuilder } = require('../services/bi-export-service');
 const {
   listPendingOrdersForPdv,
   payOrderFromPdv,
@@ -366,6 +368,47 @@ function createCashRouter({ db, dataDir, syncHub }) {
 
   router.get('/costs/monthly-closing', requireGestao, (req, res) => {
     res.json(getMonthlyClosingPreview(db, req.query.competencia));
+  });
+
+  router.get('/costs/monthly-closing/pdf', requireGestao, (req, res) => {
+    const data = getMonthlyClosingPreview(db, req.query.competencia);
+    const settings = getFullSettings(db);
+    const brand = settings.brand_name || 'CTI Pro Oficina';
+    const ent = data.entradas || {};
+    const sai = data.saidas || {};
+    const rs = data.resultado || {};
+    const totalSaiu = Number(sai.despesas_pagas || 0) + Number(sai.custo_bom || 0) + Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0) + Number(ent.taxas_cartao || 0);
+
+    const doc = new PdfDocBuilder();
+    doc.newPage();
+    doc.addLine(`${brand} - Extrato do Mes (${data.competencia})`, 'F2', 14, 20, 42, '0.08 0.08 0.10');
+    doc.addLine(settings.brand_slogan || 'Resumo financeiro em regime de caixa', 'F1', 9, 16, 42, '0.40 0.39 0.37');
+    doc.addSectionTitle('Resumo Direto');
+    doc.addKvPair('Entrou na oficina (+)', formatBrl(ent.receita_bruta || 0), 'Pos taxas', formatBrl(ent.receita_liquida || 0));
+    doc.addKvPair('Total que saiu (-)', formatBrl(totalSaiu), 'Contas em aberto', formatBrl(sai.despesas_pendentes || 0));
+    doc.addKvPair('Sobrou no bolso (=)', formatBrl(rs.lucro_liquido || 0), 'Margem liquida', `${Number(rs.margem_pct || 0).toFixed(1)}%`);
+
+    doc.addSectionTitle('Detalhamento das Saidas');
+    doc.addRowCols([{ x: 44, text: 'Materiais e Insumos (OS)', max: 40 }, { x: 430, text: `- ${formatBrl(sai.custo_bom || 0)}`, max: 20 }]);
+    doc.addRowCols([{ x: 44, text: 'Taxas da Maquininha / PIX', max: 40 }, { x: 430, text: `- ${formatBrl(ent.taxas_cartao || 0)}`, max: 20 }]);
+    doc.addRowCols([{ x: 44, text: 'Contas e Despesas Pagas', max: 40 }, { x: 430, text: `- ${formatBrl(sai.despesas_pagas || 0)}`, max: 20 }]);
+    doc.addRowCols([{ x: 44, text: 'Comissoes e Retrabalhos', max: 40 }, { x: 430, text: `- ${formatBrl(Number(sai.comissoes_pagas || 0) + Number(sai.custo_nao_qualidade || 0))}`, max: 20 }]);
+
+    const cats = sai.pagas_por_categoria || [];
+    if (cats.length > 0) {
+      doc.addSectionTitle('Contas Pagas por Categoria');
+      for (const c of cats) {
+        doc.addRowCols([
+          { x: 44, text: `${c.categoria} (${c.qtd})`, max: 40 },
+          { x: 430, text: formatBrl(c.total || 0), max: 20 }
+        ]);
+      }
+    }
+
+    const pdf = doc.buildBuffer(brand);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="extrato-${String(data.competencia || 'mes').replace(/[^0-9-]/g, '')}.pdf"`);
+    res.send(pdf);
   });
 
   router.post('/costs/monthly-closing', requireGestao, (req, res, next) => {

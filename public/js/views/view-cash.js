@@ -129,54 +129,35 @@
           </div>
         </div>
 
-        <section class="money-path-grid">
-          <article class="card money-col">
-            <div class="money-col-head">
-              <span class="eyebrow">Coluna 1 - Gaveta Espécie</span>
-              <span class="badge ${dash.aberto ? 'badge-ok' : ''}">${dash.aberto ? 'Ativa' : 'Fechada'}</span>
+        <section class="card cash-unified-card">
+          <div class="cash-unified-head">
+            <div style="display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;">
+              <span class="eyebrow">Resumo do Turno (Líquido)</span>
+              <strong class="cash-unified-total-val mono">${formatMoney(kpis.receita_liquida_turno)}</strong>
             </div>
-            <strong class="money-col-total mono">${formatMoney(cols.gaveta_especie.saldo_esperado)}</strong>
-            <div class="money-col-rows">
-              <div class="money-col-row"><span>Fundo Inicial</span><span class="mono">${formatMoney(cols.gaveta_especie.saldo_inicial)}</span></div>
-              <div class="money-col-row"><span>Entradas (+)</span><span class="mono">${formatMoney(cols.gaveta_especie.entradas)}</span></div>
-              <div class="money-col-row"><span>Saídas / Sangrias (-)</span><span class="mono">${formatMoney(cols.gaveta_especie.saidas)}</span></div>
+            <div class="module-actions" style="gap:6px; flex-wrap:wrap;">
+              <span class="badge mono">Bruto ${formatMoney(kpis.receita_bruta_turno)}</span>
+              <span class="badge mono">${kpis.pessoas_atendidas_pa} atend.</span>
+              <span class="badge mono">Méd. ${formatMoney(kpis.ticket_medio_tmd)}</span>
             </div>
-          </article>
-
-          <article class="card money-col">
-            <div class="money-col-head">
-              <span class="eyebrow">Coluna 2 - PIX App Banco</span>
-              <span class="badge ${cols.pix_app.pendentes_count === 0 ? 'badge-ok' : 'badge-warn'} mono">
-                ${cols.pix_app.conciliados_count}/${cols.pix_app.total_lancamentos} conc.
-              </span>
+          </div>
+          <div class="cash-unified-grid">
+            <div class="cash-unified-cell">
+              <span class="eyebrow">Espécie (Gaveta)</span>
+              <strong class="cash-unified-cell-val mono">${formatMoney(cols.gaveta_especie.saldo_esperado)}</strong>
+              <span class="cash-unified-sub mono">Fundo ${formatMoney(cols.gaveta_especie.saldo_inicial)} · +${formatMoney(cols.gaveta_especie.entradas)} · -${formatMoney(cols.gaveta_especie.saidas)}</span>
             </div>
-            <strong class="money-col-total mono">${formatMoney(cols.pix_app.entradas_bruto)}</strong>
-            <div class="money-col-rows">
-              <div class="money-col-row"><span>Recebimentos PIX</span><span class="mono">${formatMoney(cols.pix_app.entradas_bruto)}</span></div>
-              <div class="money-col-row"><span>Pagamentos / Comissões PIX</span><span class="mono">${formatMoney(cols.pix_app.saidas_pix)}</span></div>
-              <div class="money-col-row"><span>Pendentes Conferência</span><span class="mono">${cols.pix_app.pendentes_count}</span></div>
+            <div class="cash-unified-cell">
+              <span class="eyebrow">PIX</span>
+              <strong class="cash-unified-cell-val mono">${formatMoney(cols.pix_app.entradas_bruto)}</strong>
+              <span class="cash-unified-sub mono">Saídas ${formatMoney(cols.pix_app.saidas_pix)}${cols.pix_app.pendentes_count > 0 ? ` · ${cols.pix_app.pendentes_count} s/ conf.` : ''}</span>
             </div>
-          </article>
-
-          <article class="card money-col">
-            <div class="money-col-head">
-              <span class="eyebrow">Coluna 3 - Maquininha Cartão</span>
-              <span class="badge mono">${cols.maquininha_cartao.pendentes_count} pend.</span>
+            <div class="cash-unified-cell">
+              <span class="eyebrow">Maquininha (Líquido)</span>
+              <strong class="cash-unified-cell-val mono">${formatMoney(cols.maquininha_cartao.liquido_total)}</strong>
+              <span class="cash-unified-sub mono">Bruto ${formatMoney(cols.maquininha_cartao.bruto_total)} · Taxas -${formatMoney(cols.maquininha_cartao.taxas_total)}</span>
             </div>
-            <strong class="money-col-total mono">${formatMoney(cols.maquininha_cartao.liquido_total)}</strong>
-            <div class="money-col-rows">
-              <div class="money-col-row"><span>Débito / Crédito Bruto</span><span class="mono">${formatMoney(cols.maquininha_cartao.bruto_total)}</span></div>
-              <div class="money-col-row"><span>Taxas Descontadas (-)</span><span class="mono">${formatMoney(cols.maquininha_cartao.taxas_total)}</span></div>
-              <div class="money-col-row"><span>Líquido Estimado</span><span class="mono">${formatMoney(cols.maquininha_cartao.liquido_total)}</span></div>
-            </div>
-          </article>
-        </section>
-
-        <section class="kpi-grid">
-          <article class="card kpi-card"><span class="eyebrow">Receita Bruta Turno</span><strong class="kpi-value mono">${formatMoney(kpis.receita_bruta_turno)}</strong></article>
-          <article class="card kpi-card"><span class="eyebrow">Receita Líquida</span><strong class="kpi-value mono">${formatMoney(kpis.receita_liquida_turno)}</strong></article>
-          <article class="card kpi-card"><span class="eyebrow">Pessoas Atendidas (P.A)</span><strong class="kpi-value mono">${kpis.pessoas_atendidas_pa}</strong></article>
-          <article class="card kpi-card"><span class="eyebrow">Ticket Médio (TMD)</span><strong class="kpi-value mono">${formatMoney(kpis.ticket_medio_tmd)}</strong></article>
+          </div>
         </section>
 
         <div class="module-tabs">
@@ -194,15 +175,15 @@
                     <tr>
                       <td class="mono">${escapeHtml(String(l.criado_em || '').slice(11, 16))}</td>
                       <td><span class="badge ${l.tipo_movimento === 'ESTORNO' ? 'badge-danger' : ''}">${escapeHtml(MOV_LABELS[l.tipo_movimento] || l.tipo_movimento)}</span></td>
-                      <td class="mono">${escapeHtml(PAY_LABELS[l.meio_pagamento] || l.meio_pagamento)}</td>
+                      <td class="mono">${escapeHtml(PAY_LABELS[l.meio_pagamento] || l.meio_pagamento)}${Number(l.parcelas || 1) > 1 ? ` <span class="form-hint">${l.parcelas}x</span>` : ''}</td>
                       <td>${escapeHtml(l.descricao)}${l.estornado ? ' <span class="badge badge-warn">Estornado</span>' : ''}</td>
                       <td class="mono">${formatMoney(l.valor_bruto)}</td>
                       <td class="mono">${formatMoney(l.valor_liquido)}</td>
                       <td>
                         <div class="module-actions">
                           ${['PIX', 'CARTAO_DEBITO', 'CARTAO_CREDITO'].includes(l.meio_pagamento) && l.tipo_movimento !== 'ESTORNO' ? `
-                            <button type="button" class="btn btn-sm ${l.conciliado ? 'btn-accent' : ''}" data-reconcile-id="${l.id}">
-                              ${l.conciliado ? 'Conferido' : 'Conferir'}
+                            <button type="button" class="btn btn-sm btn-ghost ${l.conciliado ? 'is-muted' : ''}" data-reconcile-id="${l.id}" title="Marcar conferência opcional">
+                              ${l.conciliado ? 'Conferido' : 'Conf.'}
                             </button>
                           ` : ''}
                           ${l.tipo_movimento !== 'ESTORNO' && !l.estornado && isGestao ? `
