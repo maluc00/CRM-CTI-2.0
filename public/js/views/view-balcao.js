@@ -12,6 +12,8 @@
   let totalOrders = 0;
   let histPage = 1;
   let histPageSize = 20;
+  let activePage = 1;
+  let activePageSize = 20;
   let histDateFrom = '';
   let histDateTo = '';
   let histSort = 'recentes';
@@ -231,6 +233,14 @@
       </div>
     ` : '';
 
+    const isHist = benchScope === 'historico';
+    const pgTotal = isHist ? totalOrders : visibleOrders.length;
+    const pgSize = isHist ? histPageSize : activePageSize;
+    const pgMax = Math.max(1, Math.ceil(pgTotal / Math.max(1, pgSize)));
+    if (!isHist && activePage > pgMax) activePage = pgMax;
+    const pgCur = isHist ? histPage : activePage;
+    const pagedOrders = isHist ? visibleOrders : visibleOrders.slice((pgCur - 1) * pgSize, pgCur * pgSize);
+
     return `
       ${histBarHtml}
       <div class="card">
@@ -238,7 +248,7 @@
           <table class="data-table">
             <thead><tr><th>Código</th><th>Cliente</th><th class="col-hide-compact">Serviços</th><th class="col-hide-compact">Entrada</th><th>Estágio</th><th>Financeiro</th><th>Ações</th></tr></thead>
             <tbody>
-              ${visibleOrders.map((os) => `
+              ${pagedOrders.map((os) => `
                 <tr>
                   <td class="mono"><strong>${escapeHtml(os.codigo_os)}</strong></td>
                   <td>${escapeHtml(os.cliente_nome)}</td>
@@ -253,7 +263,7 @@
           </table>
         </div>
         <div class="list-cards-mobile card-pad">
-          ${visibleOrders.map((os) => `
+          ${pagedOrders.map((os) => `
             <article class="card list-card">
               <div class="list-card-top"><strong class="mono">${escapeHtml(os.codigo_os)}</strong><span class="badge badge-accent">${STAGE_LABEL[os.estagio_operacional] || os.status}</span></div>
               <strong>${escapeHtml(os.cliente_nome)}</strong>
@@ -263,7 +273,7 @@
             </article>
           `).join('') || '<div class="empty-state"><span>Nenhuma OS encontrada neste filtro.</span></div>'}
         </div>
-        ${benchScope === 'historico' && global.CTI_PAGINATION ? `<div class="card-pad" style="padding-top:0;">${global.CTI_PAGINATION.renderHtml({ page: histPage, pageSize: histPageSize, total: totalOrders })}</div>` : ''}
+        ${global.CTI_PAGINATION && pgTotal > 0 ? `<div class="card-pad" style="padding-top:0;">${global.CTI_PAGINATION.renderHtml({ page: pgCur, pageSize: pgSize, total: pgTotal })}</div>` : ''}
       </div>
     `;
   }
@@ -276,8 +286,8 @@
 
     if (global.CTI_PAGINATION) {
       global.CTI_PAGINATION.bind(benchRoot, {
-        onPageChange: (p) => { histPage = p; getRerender()(true); },
-        onPageSizeChange: (sz) => { histPageSize = sz; histPage = 1; getRerender()(true); }
+        onPageChange: (p) => { if (benchScope === 'historico') { histPage = p; getRerender()(true); } else { activePage = p; getRerender()(false); } },
+        onPageSizeChange: (sz) => { if (benchScope === 'historico') { histPageSize = sz; histPage = 1; getRerender()(true); } else { activePageSize = sz; activePage = 1; getRerender()(false); } }
       });
     }
 
@@ -293,6 +303,7 @@
       if (!ev.target || ev.target.id !== 'bench-search-input') return;
       benchSearch = ev.target.value.trim();
       histPage = 1;
+      activePage = 1;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(async () => {
         try {
@@ -342,6 +353,7 @@
       if (kpiAction) {
         benchScope = kpiAction.scope;
         benchKpiFilter = kpiAction.filter;
+        activePage = 1;
         if (kpiAction.preset) applyHistPreset(kpiAction.preset);
         rerender(kpiAction.reload);
         return;

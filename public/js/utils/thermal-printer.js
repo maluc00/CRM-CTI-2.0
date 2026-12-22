@@ -39,10 +39,7 @@
     const paper = payload.paper_width || '80mm';
     applyDynamicPageSize(paper);
     sheet.className = `paper-${paper}`;
-    const qrHtml = payload.qr_svg
-      ? `<div class="print-qr-wrap"><div>${payload.qr_svg}</div><div style="font-size:9px;">${escapeHtml(payload.codigo_os || '')}</div></div>`
-      : '';
-    sheet.innerHTML = `<pre>${escapeHtml((payload.lines || []).join('\n'))}</pre>${qrHtml}`;
+    sheet.innerHTML = `<pre>${escapeHtml((payload.lines || []).join('\n'))}</pre>`;
     global.print();
   }
 
@@ -113,10 +110,7 @@
         function renderStage() {
           const w = currentPayload.paper_width || '80mm';
           colBadge.textContent = `${currentPayload.columns} col`;
-          const qrBlock = currentPayload.qr_svg
-            ? `<div style="display:flex; flex-direction:column; align-items:center; margin-top:10px; gap:4px;"><div>${currentPayload.qr_svg}</div><span style="font-size:10px;">Rastreio: ${escapeHtml(currentPayload.codigo_os)}</span></div>`
-            : '';
-          stage.innerHTML = `<div class="receipt-preview width-${escapeHtml(w)}"><pre>${escapeHtml((currentPayload.lines || []).join('\n'))}</pre>${qrBlock}</div>`;
+          stage.innerHTML = `<div class="receipt-preview width-${escapeHtml(w)}"><pre>${escapeHtml((currentPayload.lines || []).join('\n'))}</pre></div>`;
           syncDefaultBtn();
         }
 

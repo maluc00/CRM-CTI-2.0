@@ -52,7 +52,6 @@
       show_pix: !isWorkshop,
       show_lens_risk: legacy.show_lens_risk !== false,
       show_client_stub: key === 'combined' && legacy.show_client_stub !== false,
-      show_qr: false,
       header_title: key === 'client_digital' ? 'Comprovante Digital de Atendimento'
         : (key === 'client_print' ? 'Comprovante do Cliente'
           : (key === 'workshop' ? 'Via Interna da Oficina' : '')),
@@ -119,7 +118,6 @@
       if (profile.footer_note) lines.push(profile.footer_note);
       if (profile.thanks_note) lines.push(profile.thanks_note);
     }
-    if (profile.show_qr) lines.push('', '[ QR Code de rastreio ]');
     return lines;
   }
 
@@ -219,7 +217,6 @@
             ${!isLabel && activeKey !== 'workshop' ? sw('show_pix', 'Chave PIX (quando houver saldo)') : ''}
             ${!isLabel && activeKey !== 'workshop' ? sw('show_lens_risk', 'Termo de ciência em lentes') : ''}
             ${activeKey === 'combined' ? sw('show_client_stub', 'Canhoto do cliente com picote') : ''}
-            ${sw('show_qr', 'QR Code de rastreio')}
             ${!isLabel ? `
               <div class="form-group">
                 <label class="form-label" for="prof-header-title">Título do documento</label>

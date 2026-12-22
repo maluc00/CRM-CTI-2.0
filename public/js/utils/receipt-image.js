@@ -1,31 +1,6 @@
 (function attachReceiptImageUtil(global) {
   'use strict';
 
-  function loadQrImage(svgMarkup) {
-    return new Promise((resolve) => {
-      if (!svgMarkup || typeof Blob === 'undefined') {
-        resolve(null);
-        return;
-      }
-      try {
-        const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-          URL.revokeObjectURL(url);
-          resolve(img);
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(url);
-          resolve(null);
-        };
-        img.src = url;
-      } catch (_e) {
-        resolve(null);
-      }
-    });
-  }
-
   function canvasToBlob(canvas) {
     return new Promise((resolve) => {
       if (typeof canvas.toBlob === 'function') {
@@ -49,10 +24,8 @@
     const padX = 28;
     const lineH = 22;
     const headerH = 88;
-    const qrImg = await loadQrImage(payload.qr_svg);
-    const qrBoxH = qrImg ? 156 : 16;
     const bodyH = lines.length * lineH + 36;
-    const height = headerH + bodyH + qrBoxH + 24;
+    const height = headerH + bodyH + 18;
 
     const canvas = document.createElement('canvas');
     canvas.width = width * scale;
@@ -117,28 +90,6 @@
         ctx.fillText(txt.slice(0, 52), padX, y);
       }
       y += lineH;
-    }
-
-    // Rodape com QR Code e codigo de rastreio
-    const footerTop = headerH + bodyH - 8;
-    ctx.strokeStyle = '#E4DFD5';
-    ctx.beginPath();
-    ctx.moveTo(padX, footerTop);
-    ctx.lineTo(width - padX, footerTop);
-    ctx.stroke();
-
-    if (qrImg) {
-      const qrSize = 112;
-      const qrX = (width - qrSize) / 2;
-      const qrY = footerTop + 14;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(qrX - 6, qrY - 6, qrSize + 12, qrSize + 12);
-      ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#52525B';
-      ctx.font = '600 12px Consolas, "Courier New", monospace';
-      ctx.fillText(`Rastreio: ${payload.codigo_os || ''}`, width / 2, qrY + qrSize + 20);
-      ctx.textAlign = 'left';
     }
 
     const dataUrl = canvas.toDataURL('image/png');

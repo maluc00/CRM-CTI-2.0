@@ -3,7 +3,6 @@
 const net = require('node:net');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const QRCode = require('qrcode');
 const { roundMoney, formatBrl } = require('../utils/money');
 const { formatPhoneBr } = require('../utils/phone');
 const { isPrivateLanIp } = require('../utils/crypto-auth');
@@ -106,7 +105,6 @@ function resolveDocProfile(settings = {}, docType = 'COMBINED_STUB', paperWidth 
     show_pix: isWorkshop ? false : (custom.show_pix ?? true),
     show_lens_risk: custom.show_lens_risk ?? (legacy.show_lens_risk !== false),
     show_client_stub: isClientOnly || isWorkshop ? false : (custom.show_client_stub ?? (legacy.show_client_stub !== false)),
-    show_qr: custom.show_qr ?? false,
     header_title: String(custom.header_title || (
       docType === 'CLIENT_DIGITAL' ? 'Comprovante Digital de Atendimento'
         : (docType === 'CLIENT_PRINT' ? 'Comprovante do Cliente'
@@ -277,11 +275,6 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
   const docType = normalizeDocType(docTypeOverride || defaultDocType, defaultDocType);
   const profile = resolveDocProfile(settings, docType, paperWidth);
   const cols = PAPER_COLUMNS[paperWidth] || 48;
-  const trackUrl = `${baseUrl}/#bancada?os=${encodeURIComponent(order.codigo_os)}`;
-  const qrSize = paperWidth === '50x30mm' ? 76 : (paperWidth === '58mm' ? 110 : 132);
-  const qrSvg = profile.show_qr
-    ? await QRCode.toString(trackUrl, { type: 'svg', margin: 1, width: qrSize, color: { dark: '#121316', light: '#FFFFFF' } })
-    : '';
 
   return {
     paper_width: paperWidth,
@@ -294,7 +287,6 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
     header_title: profile.header_title,
     thanks_note: profile.thanks_note,
     footer_note: profile.footer_note,
-    show_qr: profile.show_qr,
     company_contact: settings.company_contact || {},
     codigo_os: order.codigo_os,
     status: order.estagio_operacional || order.status,
@@ -311,8 +303,7 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
     has_lens_risk: hasLensRisk(order),
     estado_lentes: order.estado_lentes || [],
     lines: buildEscPosLines(order, settings, paperWidth, docType, { asciiOnly: false }),
-    qr_svg: qrSvg,
-    track_url: trackUrl
+    qr_svg: ''
   };
 }
 
