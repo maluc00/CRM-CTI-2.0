@@ -36,6 +36,28 @@
     saldo_devedor: 60
   };
 
+  function getPresetPatch(presetId) {
+    if (presetId === 'enxuto') {
+      return {
+        show_slogan: false, show_contact: true, show_address: false, show_document_id: false,
+        show_hours: false, show_piece_info: true, show_locator: false, show_observations: false,
+        show_values: true, show_pix: false, show_lens_risk: false, show_client_stub: false
+      };
+    }
+    if (presetId === 'oficina') {
+      return {
+        show_slogan: false, show_contact: false, show_address: false, show_document_id: false,
+        show_hours: false, show_piece_info: true, show_locator: true, show_observations: true,
+        show_values: false, show_pix: false, show_lens_risk: true, show_client_stub: false
+      };
+    }
+    return {
+      show_slogan: true, show_contact: true, show_address: true, show_document_id: true,
+      show_hours: true, show_piece_info: true, show_locator: false, show_observations: false,
+      show_values: true, show_pix: true, show_lens_risk: true, show_client_stub: true
+    };
+  }
+
   function getProfileDefaults(key, legacy = {}) {
     const isClientOnly = key === 'client_print' || key === 'client_digital';
     const isWorkshop = key === 'workshop' || key === 'label';
@@ -60,15 +82,16 @@
     };
   }
 
-  function buildLocalPreviewLines(tabMeta, profile, brandName, brandSlogan, contact, pixKey) {
+  function buildLocalPreviewLines(order, tabMeta, profile, brandName, brandSlogan, contact, pixKey) {
     const cols = tabMeta.paper === '50x30mm' ? 28 : 44;
     const sep = '-'.repeat(cols);
+    const items = Array.isArray(order.itens) ? order.itens : [];
     const lines = [];
     if (tabMeta.paper === '50x30mm') {
-      lines.push(SAMPLE_ORDER.codigo_os, SAMPLE_ORDER.cliente_nome);
-      if (profile.show_piece_info) lines.push(SAMPLE_ORDER.marca_modelo);
-      if (profile.show_locator) lines.push(`LOC: ${SAMPLE_ORDER.localizador_fisico}`);
-      lines.push(SAMPLE_ORDER.itens[0].descricao.slice(0, cols));
+      lines.push(order.codigo_os || 'OS', order.cliente_nome || '');
+      if (profile.show_piece_info && order.marca_modelo) lines.push(order.marca_modelo);
+      if (profile.show_locator && order.localizador_fisico) lines.push(`LOC: ${order.localizador_fisico}`);
+      if (items[0]) lines.push(String(items[0].descricao || '').slice(0, cols));
       return lines;
     }
     lines.push((brandName || 'Sua Oficina').toUpperCase());
@@ -82,36 +105,42 @@
       if (profile.show_contact && contact.instagram) lines.push(contact.instagram);
     }
     lines.push(sep);
-    lines.push(`OS: ${SAMPLE_ORDER.codigo_os}  |  ${tabMeta.key === 'workshop' ? 'URGENTE' : SAMPLE_ORDER.status}`);
-    if (profile.show_locator && tabMeta.key !== 'client_print' && tabMeta.key !== 'client_digital') {
-      lines.push(`LOCALIZADOR: ${SAMPLE_ORDER.localizador_fisico}`);
+    lines.push(`OS: ${order.codigo_os || 'OS'}  |  ${tabMeta.key === 'workshop' ? (order.prioridade_sla || 'OFICINA') : (order.estagio_operacional || order.status || '')}`);
+    if (profile.show_locator && tabMeta.key !== 'client_print' && tabMeta.key !== 'client_digital' && order.localizador_fisico) {
+      lines.push(`LOCALIZADOR: ${order.localizador_fisico}`);
     }
-    lines.push(`Cliente: ${SAMPLE_ORDER.cliente_nome}`);
-    if (profile.show_piece_info) lines.push(`Peça: ${SAMPLE_ORDER.marca_modelo} | ${SAMPLE_ORDER.material_peca}`);
-    if (profile.show_observations && (tabMeta.key === 'workshop' || tabMeta.key === 'combined')) {
-      lines.push(`Obs.: ${SAMPLE_ORDER.observacoes}`);
+    lines.push(`Cliente: ${order.cliente_nome || '-'}`);
+    if (profile.show_piece_info && (order.marca_modelo || order.material_peca)) {
+      lines.push(`Peça: ${[order.marca_modelo, order.material_peca].filter(Boolean).join(' | ')}`);
+    }
+    if (profile.show_observations && order.observacoes && (tabMeta.key === 'workshop' || tabMeta.key === 'combined')) {
+      lines.push(`Obs.: ${order.observacoes}`);
     }
     lines.push(sep);
-    for (const it of SAMPLE_ORDER.itens) {
-      lines.push(`${tabMeta.key === 'workshop' ? '[ ] ' : ''}${it.quantidade}x ${it.descricao}`);
-      if (profile.show_values) lines.push(`    R$ ${it.valor_total.toFixed(2).replace('.', ',')}`);
+    for (const it of items) {
+      lines.push(`${tabMeta.key === 'workshop' ? '[ ] ' : ''}${it.quantidade || 1}x ${it.descricao || 'Serviço'}`);
+      if (profile.show_values) lines.push(`    R$ ${Number(it.valor_total || 0).toFixed(2).replace('.', ',')}`);
     }
     if (profile.show_values) {
       lines.push(sep);
-      lines.push('TOTAL: R$ 110,00  |  PAGO: R$ 50,00');
-      lines.push('SALDO: R$ 60,00');
+      const tot = Number(order.valor_total || 0).toFixed(2).replace('.', ',');
+      const pag = Number(order.valor_pago || 0).toFixed(2).replace('.', ',');
+      const sal = Number(order.saldo_devedor || 0).toFixed(2).replace('.', ',');
+      lines.push(`TOTAL: R$ ${tot}  |  PAGO: R$ ${pag}`);
+      lines.push(`SALDO: R$ ${sal}`);
     }
-    if (profile.show_pix && pixKey && tabMeta.key !== 'workshop') {
+    if (profile.show_pix && pixKey && tabMeta.key !== 'workshop' && Number(order.saldo_devedor || 0) > 0.009) {
       lines.push(sep, `PIX: ${pixKey}`);
     }
-    if (profile.show_lens_risk && tabMeta.key !== 'workshop') {
+    const lentes = Array.isArray(order.estado_lentes) ? order.estado_lentes : [];
+    if (profile.show_lens_risk && tabMeta.key !== 'workshop' && lentes.length > 0) {
       lines.push(sep, 'TERMO DE CIÊNCIA — LENTES:');
-      lines.push(`Prévia: ${SAMPLE_ORDER.estado_lentes.join(', ')}.`);
+      lines.push(`Prévia: ${lentes.join(', ')}.`);
       if (tabMeta.key !== 'client_digital') lines.push('Assinatura: _______________________');
     }
     if (profile.show_client_stub && tabMeta.key === 'combined') {
       lines.push(sep, '--- PICOTE CANHOTO DO CLIENTE ---');
-      lines.push(`${SAMPLE_ORDER.codigo_os} | ${SAMPLE_ORDER.cliente_nome}`);
+      lines.push(`${order.codigo_os || 'OS'} | ${order.cliente_nome || '-'}`);
     }
     if (profile.footer_note || profile.thanks_note) {
       lines.push(sep);
@@ -132,6 +161,8 @@
     }
     const contact = { ...(settings.company_contact || {}) };
     let activeKey = 'client_print';
+    let previewSource = 'sample';
+    let latestRealOrder = null;
     const brandName = settings.brand_name || 'CTI Pro Oficina';
     const brandSlogan = settings.brand_slogan || 'Oficina de Precisão Óptica';
     const pixKey = settings.pix_key || '';
@@ -139,19 +170,30 @@
     ModalManager.open({
       size: 'lg',
       title: 'Editor de Composição dos Comprovantes',
-      subtitle: `Usando automaticamente o nome "${brandName}" e o slogan cadastrados em Ajustes`,
+      subtitle: `Usando automaticamente "${brandName}" e o slogan cadastrados em Minha Oficina`,
       guardDirty: true,
       bodyHtml: `
         <div class="auth-form" style="gap:12px;">
-          <div class="module-tabs" style="border-bottom:none; padding-bottom:0;" id="comp-profile-tabs">
-            ${PROFILE_TABS.map((t) => `<button type="button" class="module-tab-btn ${t.key === activeKey ? 'active' : ''}" data-comp-tab="${t.key}">${t.label}</button>`).join('')}
+          <div class="module-actions" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <div class="module-tabs" style="border-bottom:none; padding-bottom:0;" id="comp-profile-tabs">
+              ${PROFILE_TABS.map((t) => `<button type="button" class="module-tab-btn ${t.key === activeKey ? 'active' : ''}" data-comp-tab="${t.key}">${t.label}</button>`).join('')}
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="form-hint">Preset:</span>
+              <button type="button" class="chip-btn" data-comp-preset="enxuto">Enxuto</button>
+              <button type="button" class="chip-btn" data-comp-preset="completo">Completo</button>
+              <button type="button" class="chip-btn" data-comp-preset="oficina">Oficina</button>
+            </div>
           </div>
           <div class="grid-2" style="align-items:start;">
             <div class="auth-form" id="comp-controls-mount"></div>
             <div class="card card-pad" style="background:var(--bg-subtle);">
-              <div class="list-card-top" style="margin-bottom:8px;">
+              <div class="list-card-top" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
                 <span class="eyebrow">Preview ao vivo</span>
-                <span class="badge mono" id="comp-preview-badge">Cliente (Impressa)</span>
+                <div class="segmented" style="font-size:11.5px;">
+                  <button type="button" class="segmented-btn is-active" data-comp-src="sample">Exemplo</button>
+                  <button type="button" class="segmented-btn" data-comp-src="real">Última OS Real</button>
+                </div>
               </div>
               <div class="receipt-preview" id="comp-preview-box" style="margin:0 auto; max-height:52vh; overflow:auto;"></div>
             </div>
@@ -175,7 +217,6 @@
       onMount: (win, ctrl) => {
         const controlsMount = win.querySelector('#comp-controls-mount');
         const previewBox = win.querySelector('#comp-preview-box');
-        const previewBadge = win.querySelector('#comp-preview-badge');
         const saveBtn = win.querySelector('[data-comp-save]');
 
         function readContact() {
@@ -189,8 +230,8 @@
         function refreshPreview() {
           readContact();
           const tabMeta = PROFILE_TABS.find((t) => t.key === activeKey);
-          previewBadge.textContent = tabMeta.label;
-          const lines = buildLocalPreviewLines(tabMeta, profiles[activeKey], brandName, brandSlogan, contact, pixKey);
+          const srcOrder = previewSource === 'real' && latestRealOrder ? latestRealOrder : SAMPLE_ORDER;
+          const lines = buildLocalPreviewLines(srcOrder, tabMeta, profiles[activeKey], brandName, brandSlogan, contact, pixKey);
           previewBox.innerHTML = `<pre style="margin:0; font-size:11.5px; white-space:pre-wrap;">${escapeHtml(lines.join('\n'))}</pre>`;
         }
 
@@ -242,6 +283,46 @@
           controlsMount.querySelector('#prof-footer-note')?.addEventListener('input', (e) => { profiles[activeKey].footer_note = e.target.value; refreshPreview(); });
           controlsMount.querySelector('#prof-thanks-note')?.addEventListener('input', (e) => { profiles[activeKey].thanks_note = e.target.value; refreshPreview(); });
           refreshPreview();
+        }
+
+        for (const btn of win.querySelectorAll('[data-comp-preset]')) {
+          btn.addEventListener('click', () => {
+            const presetId = btn.getAttribute('data-comp-preset');
+            const patch = getPresetPatch(presetId);
+            const isClientOnly = activeKey === 'client_print' || activeKey === 'client_digital';
+            profiles[activeKey] = {
+              ...profiles[activeKey],
+              ...patch,
+              show_locator: isClientOnly ? false : patch.show_locator,
+              show_client_stub: activeKey === 'combined' ? patch.show_client_stub : false
+            };
+            Toast.show(`Preset "${btn.textContent}" aplicado nesta via.`, 'info', 2200);
+            renderControls();
+          });
+        }
+
+        for (const srcBtn of win.querySelectorAll('[data-comp-src]')) {
+          srcBtn.addEventListener('click', async () => {
+            const nextSrc = srcBtn.getAttribute('data-comp-src');
+            if (nextSrc === 'real' && !latestRealOrder) {
+              try {
+                const list = await global.CTI_API.get('/api/os?page=1&pageSize=1');
+                const first = (list.orders || list.items || [])[0];
+                if (!first) {
+                  Toast.show('Nenhuma OS cadastrada ainda; exibindo exemplo.', 'info');
+                  return;
+                }
+                const det = await global.CTI_API.get(`/api/os/${first.id}`);
+                latestRealOrder = det.order || first;
+              } catch (err) {
+                Toast.show(err.message || 'Não foi possível carregar a última OS.', 'warning');
+                return;
+              }
+            }
+            previewSource = nextSrc;
+            for (const b of win.querySelectorAll('[data-comp-src]')) b.classList.toggle('is-active', b === srcBtn);
+            refreshPreview();
+          });
         }
 
         for (const btn of win.querySelectorAll('[data-comp-tab]')) {

@@ -13,9 +13,15 @@ const PAPER_COLUMNS = {
   '80mm': 48,
   '76mm': 42,
   '58mm': 32,
-  '50x30mm': 28,
-  A4: 80
+  '50x30mm': 28
 };
+
+function normalizePaperWidth(rawPaper, fallback = '80mm') {
+  const clean = String(rawPaper || '').trim();
+  if (Object.prototype.hasOwnProperty.call(PAPER_COLUMNS, clean)) return clean;
+  const fb = String(fallback || '80mm').trim();
+  return Object.prototype.hasOwnProperty.call(PAPER_COLUMNS, fb) ? fb : '80mm';
+}
 
 const VALID_DOC_TYPES = new Set(['CLIENT_DIGITAL', 'CLIENT_PRINT', 'WORKSHOP_ORDER', 'COMBINED_STUB']);
 
@@ -141,8 +147,9 @@ function buildValuesLines(order, cols, asciiOnly) {
   return lines;
 }
 
-function buildEscPosLines(order, settings = {}, paperWidth = '80mm', docTypeInput = null, opts = {}) {
+function buildEscPosLines(order, settings = {}, paperWidthInput = '80mm', docTypeInput = null, opts = {}) {
   const asciiOnly = opts.asciiOnly !== undefined ? Boolean(opts.asciiOnly) : false;
+  const paperWidth = normalizePaperWidth(paperWidthInput);
   const cols = PAPER_COLUMNS[paperWidth] || 48;
   const sep = '-'.repeat(cols);
   const defaultDoc = settings.printer_config?.default_doc_type || 'COMBINED_STUB';
@@ -256,7 +263,7 @@ function buildEscPosLines(order, settings = {}, paperWidth = '80mm', docTypeInpu
 }
 
 function buildEscPosBuffer(order, settings = {}, options = {}) {
-  const paperWidth = options.paper_width || settings.printer_config?.paper_width || '80mm';
+  const paperWidth = normalizePaperWidth(options.paper_width || settings.printer_config?.paper_width || '80mm');
   const docType = options.doc_type || settings.printer_config?.default_doc_type || 'COMBINED_STUB';
   const lines = buildEscPosLines(order, settings, paperWidth, docType, { asciiOnly: true });
   const chunks = [Buffer.from([0x1B, 0x40])];
@@ -269,12 +276,19 @@ function buildEscPosBuffer(order, settings = {}, options = {}) {
 
 async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localhost:3000', paperWidthOverride = null, docTypeOverride = null) {
   const cfg = settings.printer_config || {};
-  const defaultPaper = cfg.paper_width || '80mm';
+  const defaultPaper = normalizePaperWidth(cfg.paper_width || '80mm');
   const defaultDocType = normalizeDocType(cfg.default_doc_type || 'COMBINED_STUB');
-  const paperWidth = paperWidthOverride || defaultPaper;
+  const paperWidth = normalizePaperWidth(paperWidthOverride || defaultPaper, defaultPaper);
   const docType = normalizeDocType(docTypeOverride || defaultDocType, defaultDocType);
   const profile = resolveDocProfile(settings, docType, paperWidth);
   const cols = PAPER_COLUMNS[paperWidth] || 48;
+  const subtotal = roundMoney(order.subtotal || 0);
+  const descRaw = roundMoney(order.desconto_valor || 0);
+  const descEfetivo = order.desconto_tipo === 'PERCENTUAL'
+    ? roundMoney(subtotal * (Math.min(100, Math.max(0, descRaw)) / 100))
+    : Math.min(subtotal, Math.max(0, descRaw));
+  const saldoDevedor = roundMoney(order.saldo_devedor);
+  const showPixKey = Boolean(profile.show_pix && settings.pix_key && saldoDevedor > 0.009);
 
   return {
     paper_width: paperWidth,
@@ -288,7 +302,9 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
     thanks_note: profile.thanks_note,
     footer_note: profile.footer_note,
     company_contact: settings.company_contact || {},
+    profile,
     codigo_os: order.codigo_os,
+    criado_em_br: order.criado_em ? formatDateTimeBr(order.criado_em, false) : '',
     status: order.estagio_operacional || order.status,
     cliente_nome: order.cliente_nome,
     cliente_telefone: formatPhoneBr(order.cliente_telefone),
@@ -297,9 +313,14 @@ async function buildPrintPayload(order, settings = {}, baseUrl = 'http://localho
     medida_aro_ponte_haste: order.medida_aro_ponte_haste || '',
     localizador_fisico: docType === 'CLIENT_DIGITAL' || docType === 'CLIENT_PRINT' ? '' : (order.localizador_fisico || ''),
     itens: order.itens || [],
+    subtotal,
+    desconto_efetivo: descEfetivo,
+    coleta_entrega: Boolean(order.coleta_entrega),
+    taxa_entrega: roundMoney(order.taxa_entrega || 0),
     valor_total: roundMoney(order.valor_total),
     valor_pago: roundMoney(order.valor_pago),
-    saldo_devedor: roundMoney(order.saldo_devedor),
+    saldo_devedor: saldoDevedor,
+    pix_key: showPixKey ? String(settings.pix_key) : '',
     has_lens_risk: hasLensRisk(order),
     estado_lentes: order.estado_lentes || [],
     lines: buildEscPosLines(order, settings, paperWidth, docType, { asciiOnly: false }),

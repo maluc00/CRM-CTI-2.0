@@ -214,7 +214,6 @@
                   <option value="76mm" ${printer.paper_width === '76mm' ? 'selected' : ''}>Bobina 76mm (42 colunas)</option>
                   <option value="58mm" ${printer.paper_width === '58mm' ? 'selected' : ''}>Bobina 58mm (32 colunas)</option>
                   <option value="50x30mm" ${printer.paper_width === '50x30mm' ? 'selected' : ''}>Etiqueta 50x30mm</option>
-                  <option value="A4" ${printer.paper_width === 'A4' ? 'selected' : ''}>Folha A4</option>
                 </select>
               </div>
               <p class="form-hint">Personalize os blocos, cabeçalho e prévia dos comprovantes no editor visual.</p>

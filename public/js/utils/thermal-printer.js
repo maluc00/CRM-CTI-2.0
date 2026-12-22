@@ -7,9 +7,14 @@
     { id: 'COMBINED_STUB', label: 'c/ Picote' }
   ];
 
-  const PAPER_SIZES = ['80mm', '76mm', '58mm', '50x30mm', 'A4'];
+  const PAPER_SIZES = ['80mm', '76mm', '58mm', '50x30mm'];
 
-  function applyDynamicPageSize(paper) {
+  function normalizePaper(raw) {
+    return PAPER_SIZES.includes(raw) ? raw : '80mm';
+  }
+
+  function applyDynamicPageSize(paperInput) {
+    const paper = normalizePaper(paperInput);
     let styleEl = document.getElementById('cti-dynamic-page-style');
     if (!styleEl) {
       styleEl = document.createElement('style');
@@ -20,11 +25,10 @@
       '80mm': '80mm auto',
       '76mm': '76mm auto',
       '58mm': '58mm auto',
-      '50x30mm': '50mm 30mm',
-      A4: 'A4 portrait'
+      '50x30mm': '50mm 30mm'
     };
     const ruleSize = sizeMap[paper] || '80mm auto';
-    styleEl.textContent = `@media print { @page { size: ${ruleSize}; margin: ${paper === 'A4' ? '8mm' : '2mm'}; } }`;
+    styleEl.textContent = `@media print { @page { size: ${ruleSize}; margin: 2mm; } }`;
   }
 
   function triggerBrowserPrint(payload) {
@@ -36,7 +40,7 @@
       document.body.appendChild(sheet);
     }
 
-    const paper = payload.paper_width || '80mm';
+    const paper = normalizePaper(payload.paper_width || '80mm');
     applyDynamicPageSize(paper);
     sheet.className = `paper-${paper}`;
     sheet.innerHTML = `<pre>${escapeHtml((payload.lines || []).join('\n'))}</pre>`;
@@ -48,7 +52,7 @@
     const { icon } = global.CTI_ICONS;
     const isGestao = global.CTI_STATE?.state?.operator?.perfil === 'GESTAO' || Boolean(global.CTI_STATE?.state?.gestaoElevated);
     let currentPayload = initialPayload;
-    let activePaper = currentPayload.paper_width || currentPayload.default_paper_width || '80mm';
+    let activePaper = normalizePaper(currentPayload.paper_width || currentPayload.default_paper_width || '80mm');
     let activeDocType = currentPayload.doc_type === 'CLIENT_DIGITAL'
       ? 'CLIENT_PRINT'
       : (currentPayload.doc_type || currentPayload.default_doc_type || 'COMBINED_STUB');
@@ -186,7 +190,7 @@
 
         win.addEventListener('keydown', (ev) => {
           if (ev.target && ev.target.matches('input, select, textarea')) return;
-          if (['1', '2', '3', '4', '5'].includes(ev.key)) {
+          if (['1', '2', '3', '4'].includes(ev.key)) {
             const nextPaper = PAPER_SIZES[Number(ev.key) - 1];
             if (!nextPaper) return;
             activePaper = nextPaper;
