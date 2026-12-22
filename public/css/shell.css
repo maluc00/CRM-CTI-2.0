@@ -431,6 +431,53 @@
   letter-spacing: -0.01em;
 }
 
+.settings-sub-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.settings-sub-pills .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 12px;
+}
+.settings-sub-pills .chip-btn .icon svg { width: 14px; height: 14px; display: block; }
+
+.settings-adv-disclosure > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  user-select: none;
+}
+.settings-adv-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-adv-disclosure > summary::after {
+  content: 'Mostrar';
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.settings-adv-disclosure[open] > summary::after { content: 'Ocultar'; }
+.settings-adv-stack { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.backup-hero-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.backup-hero-status { display: flex; flex-direction: column; gap: 4px; min-width: 240px; flex: 1; }
+.backup-hero-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
 .pagination-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 12px; margin-top: 10px; border-top: 1px solid var(--border-subtle); }
 .pagination-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 

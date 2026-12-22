@@ -2,32 +2,53 @@
   'use strict';
 
   const CONFIG_TABS = [
-    { id: 'geral', label: 'Geral & Impressora', icon: 'sliders', keywords: 'dominio optica cutelaria tema cor impressora bobina pix taxas ia ollama' },
-    { id: 'badges', label: 'Badges de Clientes', icon: 'users', keywords: 'badges etiquetas tags vip fiel sumido gatilho regra clientes' },
-    { id: 'operadores', label: 'Operadores & Auditoria', icon: 'shield', keywords: 'usuarios senha login pin gestao sessoes auditoria' },
-    { id: 'rede', label: 'Rede LAN & Celular', icon: 'wifi', keywords: 'wifi ip porta qr code celular servidor rede' },
-    { id: 'cofre', label: 'Cofre & Atualizações', icon: 'database', keywords: 'backup nuvem drive onedrive restaurar git release zip atualizar' },
-    { id: 'simulador', label: 'Simulador (Dados Demo)', icon: 'bolt', keywords: 'simulador demo sandbox stress teste procedural falso' },
-    { id: 'diagnostico', label: 'Diagnóstico Sistema', icon: 'activity', keywords: 'sqlite wal pragma integridade websocket raiox' }
+    { id: 'oficina', label: 'Minha Oficina', icon: 'sliders', keywords: 'dominio optica cutelaria nome slogan tema cor impressora bobina ia ollama parceiros' },
+    { id: 'financeiro', label: 'Financeiro', icon: 'wallet', keywords: 'pix chave taxa maquininha debito credito parcelado parcelas' },
+    { id: 'equipe', label: 'Equipe & Acesso', icon: 'shield', keywords: 'operadores senha login pin auditoria rede wifi lan qr code celular badges etiquetas' },
+    { id: 'backup', label: 'Backup & Sistema', icon: 'database', keywords: 'backup restaurar cofre nuvem s3 webdav atualizacoes git zip simulador demo diagnostico sqlite' }
   ];
 
   const LEGACY_CONFIG_ROUTE_MAP = {
-    ajustes: 'geral',
-    geral: 'geral',
-    badges: 'badges',
-    operadores: 'operadores',
-    rede: 'rede',
-    cofre: 'cofre',
-    simulador: 'simulador',
-    diagnostico: 'diagnostico'
+    ajustes: { tab: 'oficina' },
+    geral: { tab: 'oficina' },
+    oficina: { tab: 'oficina' },
+    financeiro: { tab: 'financeiro' },
+    pix: { tab: 'financeiro' },
+    taxas: { tab: 'financeiro' },
+    equipe: { tab: 'equipe', sub: 'operadores' },
+    operadores: { tab: 'equipe', sub: 'operadores' },
+    rede: { tab: 'equipe', sub: 'rede' },
+    badges: { tab: 'equipe', sub: 'badges' },
+    backup: { tab: 'backup', advOpen: false, advTab: 'cofre' },
+    cofre: { tab: 'backup', advOpen: true, advTab: 'cofre' },
+    updater: { tab: 'backup', advOpen: true, advTab: 'updater' },
+    atualizacoes: { tab: 'backup', advOpen: true, advTab: 'updater' },
+    simulador: { tab: 'backup', advOpen: true, advTab: 'simulador' },
+    diagnostico: { tab: 'backup', advOpen: true, advTab: 'diagnostico' }
   };
 
-  let activeConfigTab = 'geral';
+  let activeConfigTab = 'oficina';
+  let activeEquipeSubTab = 'operadores';
+  let activeBackupOpts = { advOpen: false, advTab: 'cofre' };
 
   const PERFIL_LABELS = { GESTAO: 'Gestão', BALCAO: 'Balcão' };
 
   function fmtDateTime(v) {
     return global.CTI_FMT ? global.CTI_FMT.formatDateTimeBr(v) : String(v || '-');
+  }
+
+  function applyLegacyTarget(rawKey) {
+    const target = LEGACY_CONFIG_ROUTE_MAP[rawKey];
+    if (!target) return false;
+    activeConfigTab = target.tab;
+    if (target.sub) activeEquipeSubTab = target.sub;
+    if (target.tab === 'backup') {
+      activeBackupOpts = {
+        advOpen: Boolean(target.advOpen),
+        advTab: target.advTab || 'cofre'
+      };
+    }
+    return true;
   }
 
   function getGestaoNavItems(settings = {}) {
@@ -48,25 +69,30 @@
     if (!raw) return raw;
     if (raw === 'configuracoes') return 'configuracoes';
     if (raw.startsWith('configuracoes:') || raw.startsWith('configuracoes/')) {
-      const tab = raw.slice('configuracoes'.length + 1);
-      if (LEGACY_CONFIG_ROUTE_MAP[tab]) activeConfigTab = LEGACY_CONFIG_ROUTE_MAP[tab];
+      const key = raw.slice('configuracoes'.length + 1);
+      applyLegacyTarget(key);
       return 'configuracoes';
     }
-    if (LEGACY_CONFIG_ROUTE_MAP[raw]) {
-      activeConfigTab = LEGACY_CONFIG_ROUTE_MAP[raw];
-      return 'configuracoes';
-    }
+    if (applyLegacyTarget(raw)) return 'configuracoes';
     return raw;
   }
 
   function getGestaoSpotlightCommands() {
-    return CONFIG_TABS.map((tab) => ({
+    const main = CONFIG_TABS.map((tab) => ({
       id: `nav:configuracoes:${tab.id}`,
       label: `Configurações: ${tab.label}`,
-      hint: 'Seção do hub de configurações',
+      hint: 'Seção de configurações',
       icon: tab.icon,
       keywords: `configuracoes ajustes ${tab.keywords}`
     }));
+    const quick = [
+      { id: 'nav:configuracoes:rede', label: 'Configurações: Rede LAN & Celular', hint: 'Equipe & Acesso', icon: 'wifi', keywords: 'rede wifi lan qr code celular' },
+      { id: 'nav:configuracoes:badges', label: 'Configurações: Badges de Clientes', hint: 'Equipe & Acesso', icon: 'users', keywords: 'badges etiquetas vip fiel' },
+      { id: 'nav:configuracoes:updater', label: 'Configurações: Atualizações (Git / ZIP)', hint: 'Backup & Sistema', icon: 'refresh', keywords: 'atualizacao git zip versao' },
+      { id: 'nav:configuracoes:simulador', label: 'Configurações: Simulador (Dados Demo)', hint: 'Backup & Sistema', icon: 'bolt', keywords: 'simulador demo sandbox' },
+      { id: 'nav:configuracoes:diagnostico', label: 'Configurações: Diagnóstico SQLite', hint: 'Backup & Sistema', icon: 'activity', keywords: 'diagnostico sqlite wal raiox' }
+    ];
+    return [...main, ...quick];
   }
 
   function openNewOperatorModal(onDone) {
@@ -215,22 +241,10 @@
         </div>
       `;
 
-      const headerHtml = opts.embedded
-        ? `<div class="settings-subbar"><h2 class="settings-subbar-title">Operadores, PIN de Gestão & Auditoria</h2>${actionButtonsHtml}</div>`
-        : `
-          <div class="module-header">
-            <div>
-              <p class="eyebrow">Modo Gestão - Segurança</p>
-              <h1 class="module-title">Operadores, PIN de Gestão & Auditoria</h1>
-              <p class="module-subtitle">Cada alteração no sistema fica gravada com usuário, data/hora e IP.</p>
-            </div>
-            ${actionButtonsHtml}
-          </div>
-        `;
+      const headerHtml = `<div class="settings-subbar"><h2 class="settings-subbar-title">Operadores, PIN de Gestão & Auditoria</h2>${actionButtonsHtml}</div>`;
 
       container.innerHTML = `
         ${headerHtml}
-
         <section class="grid-2">
           <div class="card card-pad">
             <h2 class="modal-title" style="margin-bottom:10px;">Operadores Cadastrados (${ops.length})</h2>
@@ -422,23 +436,59 @@
     }
   }
 
+  function renderEquipeHub(bodyEl) {
+    const { escapeHtml } = global.CTI_UI;
+    const { icon } = global.CTI_ICONS;
+    const subTabs = [
+      { id: 'operadores', label: 'Operadores & Auditoria', icon: 'shield' },
+      { id: 'rede', label: 'Rede LAN & Celular', icon: 'wifi' },
+      { id: 'badges', label: 'Badges de Clientes', icon: 'users' }
+    ];
+    bodyEl.innerHTML = `
+      <div class="settings-sub-pills" role="tablist" aria-label="Subseções de equipe e acesso">
+        ${subTabs.map((t) => `
+          <button type="button" class="chip-btn ${activeEquipeSubTab === t.id ? 'is-active' : ''}" data-equipe-sub="${t.id}">
+            <span class="icon">${icon(t.icon)}</span><span>${escapeHtml(t.label)}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div id="settings-equipe-slot"></div>
+    `;
+    const slot = bodyEl.querySelector('#settings-equipe-slot');
+    const loadSub = () => {
+      const opts = { embedded: true };
+      if (activeEquipeSubTab === 'rede') return global.CTI_VIEW_GESTAO_CFG.renderRedeLan(slot, opts);
+      if (activeEquipeSubTab === 'badges') return global.CTI_CLIENT_BADGES.renderBadgesManager(slot, opts);
+      return renderOperadores(slot, opts);
+    };
+    for (const btn of bodyEl.querySelectorAll('[data-equipe-sub]')) {
+      btn.addEventListener('click', () => {
+        activeEquipeSubTab = btn.getAttribute('data-equipe-sub') || 'operadores';
+        for (const item of bodyEl.querySelectorAll('[data-equipe-sub]')) {
+          item.classList.toggle('is-active', item.getAttribute('data-equipe-sub') === activeEquipeSubTab);
+        }
+        loadSub();
+      });
+    }
+    loadSub();
+  }
+
   function renderConfigTabBody(bodyEl, tabId, ctx) {
     const opts = { embedded: true };
-    if (tabId === 'badges') return global.CTI_CLIENT_BADGES.renderBadgesManager(bodyEl, opts);
-    if (tabId === 'operadores') return renderOperadores(bodyEl, opts);
-    if (tabId === 'rede') return global.CTI_VIEW_GESTAO_CFG.renderRedeLan(bodyEl, opts);
-    if (tabId === 'cofre') return global.CTI_VIEW_GESTAO_VAULT.renderCofreView(bodyEl, opts);
-    if (tabId === 'simulador') return global.CTI_VIEW_GESTAO_SIM.renderSimulatorTab(bodyEl, opts);
-    if (tabId === 'diagnostico') return global.CTI_VIEW_GESTAO_CFG.renderDiagnostico(bodyEl, opts);
+    if (tabId === 'financeiro') return global.CTI_VIEW_GESTAO_CFG.renderFinanceiroConfig(bodyEl, ctx, opts);
+    if (tabId === 'equipe') return renderEquipeHub(bodyEl);
+    if (tabId === 'backup') {
+      const bOpts = { ...opts, openAdvanced: activeBackupOpts.advOpen, advTab: activeBackupOpts.advTab };
+      activeBackupOpts = { advOpen: false, advTab: 'cofre' };
+      return global.CTI_VIEW_GESTAO_VAULT.renderCofreView(bodyEl, bOpts);
+    }
     return global.CTI_VIEW_GESTAO_CFG.renderAjustes(bodyEl, ctx, opts);
   }
 
   function renderConfiguracoesHub(container, ctx, initialTab) {
     const { escapeHtml } = global.CTI_UI;
     const { icon } = global.CTI_ICONS;
-    if (initialTab && LEGACY_CONFIG_ROUTE_MAP[initialTab]) {
-      activeConfigTab = LEGACY_CONFIG_ROUTE_MAP[initialTab];
-    }
+    if (initialTab) applyLegacyTarget(initialTab);
 
     container.innerHTML = `
       <nav class="settings-hub-tabs" aria-label="Seções de configurações">
@@ -449,7 +499,6 @@
           </button>
         `).join('')}
       </nav>
-
       <div id="settings-hub-body"></div>
     `;
 
@@ -458,7 +507,7 @@
     for (const btn of tabBtns) {
       btn.addEventListener('click', () => {
         const nextTab = btn.getAttribute('data-cfg-tab');
-        if (!nextTab || !LEGACY_CONFIG_ROUTE_MAP[nextTab]) return;
+        if (!nextTab) return;
         activeConfigTab = nextTab;
         for (const item of tabBtns) {
           item.classList.toggle('is-active', item.getAttribute('data-cfg-tab') === nextTab);
